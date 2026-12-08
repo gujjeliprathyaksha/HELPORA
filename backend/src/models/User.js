@@ -5,7 +5,8 @@ const userSchema = new mongoose.Schema({
   name: { type: String, required: true, trim: true, maxlength: 120 },
   email: { type: String, required: true, unique: true, lowercase: true, trim: true, maxlength: 254 },
   password: { type: String, required: true, minlength: 8, select: false },
-  role: { type: String, enum: ['student', 'admin'], default: 'student', required: true },
+  role: { type: String, enum: ['student', 'admin', 'owner'], default: 'student', required: true },
+  permissions: { type: [String], select: false, default: undefined },
   isActive: { type: Boolean, default: true },
   authVersion: { type: Number, default: 0 },
 }, { timestamps: true });

@@ -15,6 +15,11 @@ describe('Helpora API foundation', () => {
     expect(response.status).toBe(401);
   });
 
+  test('keeps portfolio dashboard statistics private', async () => {
+    const response = await request(app).get('/api/dashboard/overview');
+    expect(response.status).toBe(401);
+  });
+
   afterAll(async () => {
     await mongoose.disconnect();
   });

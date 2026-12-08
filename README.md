@@ -43,32 +43,53 @@ administrator, set `ADMIN_NAME`, `ADMIN_EMAIL`, and a unique
 `npm --prefix backend run seed:admin`. The one-time command refuses to create
 a second admin. Never commit `.env` files or credentials.
 
+For owner-level control, set `OWNER_NAME`, `OWNER_EMAIL`, and a unique
+`OWNER_PASSWORD` of at least 16 characters, then run
+`npm --prefix backend run seed:owner`. The one-time command refuses to create
+a second owner. Owners can provision admins and assign module permissions from
+the Control Room. Admin permissions are checked on every protected API request;
+existing admin accounts retain their legacy access until an owner explicitly
+scopes them.
+
 ## Implemented features
 
 - Student registration/login, password hashing, signed bearer tokens, and
   authenticated routes.
 - Private-by-default profile/contact visibility and an admin approval workflow.
 - Owner-scoped CRUD for skills, projects, education, certifications,
-  experience, fellowships, achievements, social links, and career preferences.
+  experience, fellowships, achievements, social links, career preferences,
+  blog articles, testimonials, and learning goals. Projects support case-study sections;
+  articles support draft/published state, tags, excerpts, and featured image URLs.
 - Portfolio submission history, administrator approval/rejection with feedback,
   student/admin notifications, and audit entries.
 - Public portfolios and downloadable resumes limited to approved, published,
   publicly visible information.
 - Private PDF resume upload, replacement, download, visibility, and deletion
-  (maximum 5 MB; stored in `backend/uploads/resumes`).
+  (maximum 5 MB; stored in `backend/uploads/resumes`), with MongoDB download
+  counts.
+- Authenticated portfolio dashboard statistics for projects, skills, unique
+  daily portfolio visitors, resume downloads, and published articles. Visitor
+  identifiers are HMAC-hashed and deduplicated per owner/day; raw IP addresses
+  and user-agent values are not stored.
 - Password reset with expiring, single-use hashed tokens. SMTP must be
   configured to send reset links.
 - Search/discovery limited to approved portfolios.
+- Owner/admin role support with owner-managed, module-scoped admin permissions.
 - Admin overview, student search, account enable/disable, submission review,
-  and dynamic platform categories/sections/announcements/feature flags.
+  recent administrator activity, and dynamic platform categories/sections/
+  announcements/feature flags.
 - Responsive web UI with account, profile, content, public, discovery, admin,
-  notification, resume, and password recovery screens.
+  notification, resume, and password recovery screens. Portfolio management
+  includes local search, visibility filtering, sorting, and payload preview;
+  public profiles use section emblems, skill proficiency displays, a data-backed
+  career timeline, practice-date calendar, and per-profile SEO metadata.
 
 ## API outline
 
 - `POST /api/auth/register`, `POST /api/auth/login`, `GET /api/auth/me`
 - `POST /api/auth/forgot-password`, `POST /api/auth/reset-password`
 - `GET/PATCH /api/profile`
+- `GET /api/dashboard/overview`
 - `POST /api/profile/submit`, `GET /api/profile/submissions`
 - `GET/POST /api/items/:type`
 - `PATCH/DELETE /api/items/:type/:id`
@@ -80,8 +101,10 @@ a second admin. Never commit `.env` files or credentials.
 - `GET /api/discovery`
 - Admin: `GET /api/admin/overview`, `GET /api/admin/users`,
   `GET /api/admin/users/:id`, `PATCH /api/admin/users/:id/status`,
-  `GET /api/admin/submissions`,
+  `GET /api/admin/submissions`, `GET /api/admin/activity`,
   `PATCH /api/admin/submissions/:id/review`, `GET/PUT /api/admin/config`
+- Owner: `GET/POST /api/admin/admins`,
+  `PATCH /api/admin/admins/:id/permissions`
 
 Every private resource is scoped to the authenticated user on the server.
 Portfolio item types and request fields are validated, request bodies are
@@ -132,7 +155,9 @@ items.
    existing data automatically.
 4. **Add a user role:** update the `User.role` enum, define backend
    authorization rules, and add an explicit provisioning path. Do not treat
-   frontend route guards as security boundaries.
+   frontend route guards as security boundaries. Admins can be assigned
+   `analytics:read`, `audit:read`, `content:manage`, `media:manage`,
+   `platform:manage`, `portfolio:review`, `users:manage`, and `users:read`.
 5. **Add a portfolio theme:** extend the `StudentProfile.theme` schema and
    validation, add the theme selector in Profile Settings, and implement its
    public rendering/styles in `frontend/src/pages.jsx` and `styles.css`.
@@ -155,12 +180,12 @@ approved; an administrator must review/resubmit them before they reappear
 publicly. This avoids treating a student's former self-publication flag as
 admin approval.
 
-Email verification, project/profile image uploads, editable user roles and
-permissions, platform-wide announcement notifications, and the optional AI,
-analytics, recruiter, job-listing, and collaboration modules are not
-implemented. Feature flags are configuration only; enabling a flag does not
-create the corresponding module. SMTP delivery and persistent production file
-storage must be configured by the deployer.
+Email verification, project/profile image uploads, platform-wide announcement
+notifications, and the optional AI, detailed visitor analytics, recruiter,
+job-listing, and collaboration modules are not implemented. Feature flags are
+configuration only; enabling a flag does not create the corresponding module.
+SMTP delivery and persistent production file storage must be configured by
+the deployer.
 
 ## Verification
 

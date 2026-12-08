@@ -10,7 +10,7 @@ const configSchema = new mongoose.Schema({
     career: { type: [String], default: ['Full-time', 'Internship', 'Freelance', 'Remote'] },
     education: { type: [String], default: ['School', 'Intermediate', 'Graduation', 'Postgraduation', 'Other'] },
   },
-  sections: { type: [String], default: ['about', 'objective', 'skills', 'education', 'projects', 'certifications', 'experience', 'internships', 'fellowships', 'achievements', 'social-links', 'career-preferences', 'resume'] },
+  sections: { type: [String], default: ['about', 'objective', 'skills', 'education', 'projects', 'certifications', 'experience', 'internships', 'fellowships', 'achievements', 'social-links', 'career-preferences', 'blog', 'testimonials', 'learning-journey', 'resume'] },
   featureFlags: { type: Map, of: Boolean, default: {} },
   announcements: { type: [String], default: [] },
 }, { timestamps: true, minimize: false });

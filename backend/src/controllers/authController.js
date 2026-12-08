@@ -10,6 +10,12 @@ function issueToken(user) {
   return jwt.sign({ sub: user.id, ver: user.authVersion || 0 }, process.env.JWT_SECRET, { expiresIn: '7d' });
 }
 
+function publicUser(user) {
+  const result = { id: user.id, name: user.name, email: user.email, role: user.role };
+  if (user.permissions !== undefined) result.permissions = user.permissions;
+  return result;
+}
+
 async function availableSlug(name) {
   const base = slugify(name);
   let slug = base;
@@ -28,7 +34,7 @@ async function register(req, res, next) {
     const profile = await StudentProfile.create({ userId: user.id, slug, headline: '', emailPublic: false });
     return res.status(201).json({
       token: issueToken(user),
-      user: { id: user.id, name: user.name, email: user.email, role: user.role },
+      user: publicUser(user),
       profile: { slug: profile.slug },
     });
   } catch (error) {
@@ -38,13 +44,13 @@ async function register(req, res, next) {
 
 async function login(req, res, next) {
   try {
-    const user = await User.findOne({ email: req.body.email.toLowerCase() }).select('+password');
+    const user = await User.findOne({ email: req.body.email.toLowerCase() }).select('+password +permissions');
     if (!user || !user.isActive || !(await user.comparePassword(req.body.password))) {
       return res.status(401).json({ message: 'Email or password is incorrect' });
     }
     return res.json({
       token: issueToken(user),
-      user: { id: user.id, name: user.name, email: user.email, role: user.role },
+      user: publicUser(user),
     });
   } catch (error) {
     return next(error);
@@ -52,7 +58,7 @@ async function login(req, res, next) {
 }
 
 async function me(req, res) {
-  return res.json({ user: { id: req.user.id, name: req.user.name, email: req.user.email, role: req.user.role } });
+  return res.json({ user: publicUser(req.user) });
 }
 
 module.exports = { login, me, register };

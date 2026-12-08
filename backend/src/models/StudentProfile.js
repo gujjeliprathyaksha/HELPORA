@@ -3,8 +3,21 @@ const mongoose = require('mongoose');
 const themeSchema = new mongoose.Schema({
   layout: { type: String, default: 'modern', maxlength: 50 },
   primaryColor: { type: String, default: '#8b5cf6', match: /^#[0-9a-fA-F]{6}$/ },
+  secondaryColor: { type: String, default: '#3b82f6', match: /^#[0-9a-fA-F]{6}$/ },
   backgroundColor: { type: String, default: '#080b18', match: /^#[0-9a-fA-F]{6}$/ },
+  gradientStart: { type: String, default: '#8b5cf6', match: /^#[0-9a-fA-F]{6}$/ },
+  gradientEnd: { type: String, default: '#3b82f6', match: /^#[0-9a-fA-F]{6}$/ },
   font: { type: String, default: 'system', maxlength: 50 },
+  animationEnabled: { type: Boolean, default: true },
+}, { _id: false });
+
+const brandKitSchema = new mongoose.Schema({
+  monogram: { type: String, default: '', maxlength: 5 },
+  logoUrl: { type: String, default: '', maxlength: 2048 },
+  profileImageUrl: { type: String, default: '', maxlength: 2048 },
+  bannerUrl: { type: String, default: '', maxlength: 2048 },
+  accentColor: { type: String, default: '#8b5cf6', match: /^#[0-9a-fA-F]{6}$/ },
+  secondaryColor: { type: String, default: '#3b82f6', match: /^#[0-9a-fA-F]{6}$/ },
 }, { _id: false });
 
 const studentProfileSchema = new mongoose.Schema({
@@ -28,6 +41,8 @@ const studentProfileSchema = new mongoose.Schema({
   approvedAt: { type: Date, default: null },
   sectionVisibility: { type: Map, of: Boolean, default: {} },
   theme: { type: themeSchema, default: () => ({}) },
+  brandKit: { type: brandKitSchema, default: () => ({}) },
+  translations: { type: mongoose.Schema.Types.Mixed, default: {} },
 }, { timestamps: true });
 
 studentProfileSchema.index({ isPublished:  1, college: 1, department: 1, graduationYear: 1 });

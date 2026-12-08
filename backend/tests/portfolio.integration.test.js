@@ -6,13 +6,18 @@ const fs = require('fs/promises');
 const path = require('path');
 const { MongoMemoryServer } = require('mongodb-memory-server');
 const testResumeDirectory = path.resolve(__dirname, '../uploads/test-resumes');
+const testProfileImageDirectory = path.resolve(__dirname, '../uploads/test-profile-images');
 process.env.RESUME_STORAGE_DIR = testResumeDirectory;
+process.env.PROFILE_IMAGE_STORAGE_DIR = testProfileImageDirectory;
 const app = require('../src/app');
 const User = require('../src/models/User');
 const AuditLog = require('../src/models/AuditLog');
 const PasswordResetToken = require('../src/models/PasswordResetToken');
 const Resume = require('../src/models/Resume');
 const PlatformConfig = require('../src/models/PlatformConfig');
+const PortfolioSubmission = require('../src/models/PortfolioSubmission');
+const Notification = require('../src/models/Notification');
+const StudentProfile = require('../src/models/StudentProfile');
 
 jest.setTimeout(30000);
 
@@ -21,6 +26,9 @@ describe('Helpora portfolio review, privacy, and ownership', () => {
   let ownerToken;
   let otherToken;
   let adminToken;
+  let platformOwnerToken;
+  let scopedAdminToken;
+  let scopedAdminId;
   let ownerProfile;
   let ownerId;
   let projectId;
@@ -29,7 +37,7 @@ describe('Helpora portfolio review, privacy, and ownership', () => {
     process.env.JWT_SECRET = 'helpora-test-secret-that-is-long-enough';
     database = await MongoMemoryServer.create({ binary: { version: '7.0.24' } });
     await mongoose.connect(database.getUri());
-    const [owner, other, admin] = await Promise.all([
+    const [owner, other, admin, platformOwner, scopedAdmin] = await Promise.all([
       request(app).post('/api/auth/register').send({
         name: 'Owner Student',
         email: 'owner@example.com',
@@ -46,33 +54,79 @@ describe('Helpora portfolio review, privacy, and ownership', () => {
         password: 'admin-secure-password',
         role: 'admin',
       }),
+      User.create({
+        name: 'Platform Owner',
+        email: 'owner-role@example.com',
+        password: 'platform-owner-secure-password',
+        role: 'owner',
+        permissions: [],
+      }),
+      User.create({
+        name: 'Scoped Admin',
+        email: 'scoped-admin@example.com',
+        password: 'scoped-admin-secure-password',
+        role: 'admin',
+        permissions: ['audit:read'],
+      }),
     ]);
     ownerToken = owner.body.token;
     otherToken = other.body.token;
     adminToken = jwt.sign({ sub: admin.id }, process.env.JWT_SECRET, { expiresIn: '1h' });
     ownerProfile = owner.body.profile;
     ownerId = owner.body.user.id;
+    platformOwnerToken = jwt.sign({ sub: platformOwner.id }, process.env.JWT_SECRET, { expiresIn: '1h' });
+    scopedAdminToken = jwt.sign({ sub: scopedAdmin.id }, process.env.JWT_SECRET, { expiresIn: '1h' });
+    scopedAdminId = scopedAdmin.id;
   });
 
   afterAll(async () => {
     await mongoose.disconnect();
     if (database) await database.stop();
-    await fs.rm(testResumeDirectory, { recursive: true, force: true });
+    await Promise.all([
+      fs.rm(testResumeDirectory, { recursive: true, force: true }),
+      fs.rm(testProfileImageDirectory, { recursive: true, force: true }),
+    ]);
   });
 
   test('requires admin approval before public display and exposes public fields only', async () => {
     const created = await request(app)
       .post('/api/items/project')
       .set('Authorization', `Bearer ${ownerToken}`)
-      .send({ payload: { title: 'Public App', description: 'A project', category: 'web' }, isPublic: true })
+      .send({ payload: { title: 'Public App', description: 'A project', problem: 'Fragmented information', solution: 'A shared workspace', architecture: 'React and Express', architectureNodes: [{ id: 'frontend', label: 'React UI', category: 'frontend' }, { id: 'api', label: 'Express API', category: 'backend' }, { id: 'database', label: 'MongoDB', category: 'database' }], architectureEdges: [{ from: 'frontend', to: 'api', label: 'REST' }, { from: 'api', to: 'database', label: 'Mongoose' }], translations: { te: { title: 'పబ్లిక్ యాప్', description: 'ఒక ప్రాజెక్ట్' } }, results: 'Faster collaboration', category: 'web' }, isPublic: true })
       .expect(201);
     projectId = created.body.item.id;
+
+    await request(app)
+      .post('/api/items/blog')
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({ payload: { title: 'Private draft', content: 'Not ready for readers', status: 'draft' }, isPublic: true })
+      .expect(201);
+    await request(app)
+      .post('/api/items/blog')
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({ payload: { title: 'Published article', content: 'A useful engineering lesson.', excerpt: 'A short lesson', tags: ['engineering'], status: 'published' }, isPublic: true })
+      .expect(201);
+    await request(app)
+      .post('/api/items/testimonial')
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({ payload: { name: 'Mentor Name', role: 'Engineering Lead', quote: 'A thoughtful collaborator.' }, isPublic: true })
+      .expect(201);
+    await request(app)
+      .post('/api/items/learning')
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({ payload: { title: 'Systems design', skill: 'Architecture', goal: 'Design reliable services', milestone: 'First design review', activity: 'Practiced capacity planning', progress: 70, practicedAt: '2026-12-08' }, isPublic: true })
+      .expect(201);
 
     await request(app)
       .post('/api/items/project')
       .set('Authorization', `Bearer ${ownerToken}`)
       .send({ payload: { title: 'Private Draft', description: 'Do not show' }, isPublic: false })
       .expect(201);
+    await request(app)
+      .post('/api/items/project')
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({ payload: { title: 'Invalid Architecture', architectureNodes: [{ id: 'frontend', label: 'UI', category: 'frontend' }], architectureEdges: [{ from: 'frontend', to: 'missing' }] } })
+      .expect(400);
 
     await request(app)
       .patch('/api/profile')
@@ -83,6 +137,9 @@ describe('Helpora portfolio review, privacy, and ownership', () => {
         phone: '+123456789',
         phonePublic: false,
         isPublished: true,
+        translations: { te: { headline: 'విద్యార్థి డెవలపర్', about: 'నేను ఉపయోగకరమైన సాఫ్ట్‌వేర్ నిర్మిస్తాను.', metaTitle: 'పోర్ట్‌ఫోలియో' } },
+        theme: { primaryColor: '#7c3aed', secondaryColor: '#2563eb', gradientStart: '#6d28d9', gradientEnd: '#1d4ed8', animationEnabled: false },
+        brandKit: { monogram: 'OS', accentColor: '#7c3aed', secondaryColor: '#2563eb' },
       })
       .expect(200);
     await request(app)
@@ -131,23 +188,53 @@ describe('Helpora portfolio review, privacy, and ownership', () => {
       .set('Authorization', `Bearer ${adminToken}`)
       .send({ decision: 'approved' })
       .expect(200);
-
     const publicResponse = await request(app).get(`/api/portfolio/${ownerProfile.slug}`).expect(200);
-    expect(publicResponse.body.profile.items).toEqual([
-      expect.objectContaining({ title: 'Public App', type: 'project' }),
-    ]);
+    expect(publicResponse.body.profile.items).toEqual(expect.arrayContaining([
+      expect.objectContaining({ title: 'Public App', type: 'project', problem: 'Fragmented information', architectureNodes: expect.arrayContaining([expect.objectContaining({ id: 'frontend' })]) }),
+      expect.objectContaining({ title: 'Published article', type: 'blog', status: 'published' }),
+      expect.objectContaining({ name: 'Mentor Name', type: 'testimonial' }),
+      expect.objectContaining({ title: 'Systems design', type: 'learning', progress: 70 }),
+    ]));
+    expect(publicResponse.body.profile.items).not.toEqual(expect.arrayContaining([
+      expect.objectContaining({ title: 'Private draft', type: 'blog' }),
+    ]));
     expect(publicResponse.body.profile).not.toHaveProperty('phone');
     expect(publicResponse.body.profile).not.toHaveProperty('email');
     expect(publicResponse.body.profile.resume.originalName).toBe('student-resume-v2.pdf');
+    const translatedProfile = await request(app).get(`/api/public/${ownerProfile.slug}?lang=te`).expect(200);
+    expect(translatedProfile.body.profile).toMatchObject({ language: 'te', headline: 'విద్యార్థి డెవలపర్', about: 'నేను ఉపయోగకరమైన సాఫ్ట్‌వేర్ నిర్మిస్తాను.', metaTitle: 'పోర్ట్‌ఫోలియో' });
+    expect(translatedProfile.body.profile.items).toEqual(expect.arrayContaining([
+      expect.objectContaining({ type: 'project', title: 'పబ్లిక్ యాప్', description: 'ఒక ప్రాజెక్ట్' }),
+    ]));
+    await request(app).get(`/api/public/${ownerProfile.slug}?lang=fr`).expect(400);
+    await request(app).get(`/api/public/${ownerProfile.slug}/business-card.vcf`)
+      .expect(200)
+      .expect('Content-Type', /text\/(x-)?vcard/)
+      .expect((response) => {
+        expect(response.text).toContain('FN:Owner Student');
+        expect(response.text).not.toContain('EMAIL:');
+        expect(response.text).not.toContain('TEL:');
+      });
     await request(app)
       .get(`/api/public/${ownerProfile.slug}/resume`)
       .expect(200)
       .expect((response) => expect(response.body.toString()).toContain('%PDF-1.7'));
+    const dashboard = await request(app)
+      .get('/api/dashboard/overview')
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .expect(200);
+    expect(dashboard.body.stats).toMatchObject({
+      totalProjects: 2,
+      totalSkills: 0,
+      totalVisitors: 1,
+      resumeDownloads: 2,
+      publishedArticles: 1,
+    });
     const config = await PlatformConfig.findOne({ key: 'platform' })
       || await PlatformConfig.create({ key: 'platform' });
     const originalSections = [...config.sections];
     try {
-      config.sections = originalSections.filter((section) => section !== 'projects' && section !== 'resume');
+      config.sections = originalSections.filter((section) => !['projects', 'resume', 'blog', 'testimonials', 'learning-journey'].includes(section));
       await config.save();
       const hiddenProfile = await request(app).get(`/api/public/${ownerProfile.slug}`).expect(200);
       expect(hiddenProfile.body.profile.items).toHaveLength(0);
@@ -157,6 +244,475 @@ describe('Helpora portfolio review, privacy, and ownership', () => {
       config.sections = originalSections;
       await config.save();
     }
+  });
+
+  test('portfolio studio records privacy-preserving journeys, health, and uptime', async () => {
+    const preview = await request(app)
+      .get('/api/portfolio-tools/preview?lang=en')
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .expect(200);
+    expect(preview.body.profile.preview).toBe(true);
+    expect(preview.body.profile).not.toHaveProperty('email');
+    expect(preview.body.profile.items).toEqual(expect.arrayContaining([
+      expect.objectContaining({ title: 'Public App', type: 'project' }),
+    ]));
+    expect(preview.body.profile.items).not.toEqual(expect.arrayContaining([
+      expect.objectContaining({ title: 'Private Draft' }),
+    ]));
+    await request(app).get('/api/portfolio-tools/preview').expect(401);
+
+    const sessionId = '40123456-7890-4abc-8def-0123456789ab';
+    await request(app)
+      .post(`/api/portfolio-tools/public/${ownerProfile.slug}/journey`)
+      .send({ eventType: 'page', sessionId, target: 'portfolio' })
+      .expect(202);
+    await request(app)
+      .post(`/api/portfolio-tools/public/${ownerProfile.slug}/journey`)
+      .send({ eventType: 'section', sessionId, target: 'projects' })
+      .expect(202);
+    await request(app)
+      .post(`/api/portfolio-tools/public/${ownerProfile.slug}/journey`)
+      .send({ eventType: 'section', sessionId, target: 'projects' })
+      .expect(202);
+    await request(app)
+      .post(`/api/portfolio-tools/public/${ownerProfile.slug}/journey`)
+      .send({ eventType: 'page', sessionId: 'bad-session', target: 'portfolio' })
+      .expect(400);
+
+    const storedEvent = await mongoose.model('PortfolioJourneyEvent').findOne({ ownerId }).lean();
+    expect(storedEvent.sessionHash).not.toContain(sessionId);
+    const journey = await request(app)
+      .get('/api/portfolio-tools/journey')
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .expect(200);
+    expect(journey.body).toMatchObject({ totalEvents: 3, uniqueJourneys: 1 });
+    expect(journey.body.popularSteps).toEqual(expect.arrayContaining([
+      expect.objectContaining({ type: 'section', target: 'projects', count: 2 }),
+    ]));
+    const otherJourney = await request(app)
+      .get('/api/portfolio-tools/journey')
+      .set('Authorization', `Bearer ${otherToken}`)
+      .expect(200);
+    expect(otherJourney.body.totalEvents).toBe(0);
+
+    const health = await request(app)
+      .get('/api/portfolio-tools/health')
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .expect(200);
+    expect(health.body.score).toBeGreaterThanOrEqual(0);
+    expect(health.body.score).toBeLessThanOrEqual(100);
+    expect(health.body.note).toContain('not fetched');
+
+    const uptime = await request(app)
+      .post('/api/portfolio-tools/uptime/check')
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .expect(200);
+    expect(uptime.body.check).toMatchObject({ status: 'up', database: 'connected' });
+    const history = await request(app)
+      .get('/api/portfolio-tools/uptime/history')
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .expect(200);
+    expect(history.body.checks).toHaveLength(1);
+    await request(app).get('/api/portfolio-tools/health').expect(401);
+  });
+
+  test('discovery returns matching profiles only after publication approval', async () => {
+    const registration = await request(app)
+      .post('/api/auth/register')
+      .send({ name: 'Prathyaksha', email: 'prathyaksha@example.com', password: 'prathyaksha-secure-password' })
+      .expect(201);
+    const token = registration.body.token;
+    await request(app)
+      .patch('/api/profile')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        headline: 'MERN stack developer',
+        about: 'Building full-stack web applications.',
+        college: 'Siddhadhri Engineering College',
+        department: 'Siddhadhri Engineering College',
+        graduationYear: 2026,
+      })
+      .expect(200);
+    await request(app)
+      .post('/api/items/skill')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ payload: { name: 'MERN Stack', category: 'Full Stack', level: 80 }, isPublic: true })
+      .expect(201);
+    await request(app)
+      .post('/api/items/project')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ payload: { title: 'Public MERN Showcase', description: 'Public project summary', category: 'Web', technologies: ['React', 'Express', 'MongoDB'] }, isPublic: true })
+      .expect(201);
+    await request(app)
+      .post('/api/items/project')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ payload: { title: 'PRIVATE_DISCOVERY_PROJECT', description: 'Never return private project data', category: 'AI/ML', technologies: ['Secret Tool'] }, isPublic: false })
+      .expect(201);
+    await request(app)
+      .post('/api/items/education')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ payload: { institution: 'Public Engineering College', degree: 'B.Tech', department: 'Computer Science', startYear: 2022, endYear: 2026 }, isPublic: true })
+      .expect(201);
+    await request(app)
+      .post('/api/items/certification')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ payload: { name: 'Public Cloud Certificate', issuer: 'Example Institute' }, isPublic: true })
+      .expect(201);
+    await request(app)
+      .post('/api/items/achievement')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ payload: { title: 'Public Hackathon Finalist', organization: 'Campus Hackathon' }, isPublic: true })
+      .expect(201);
+
+    const filters = new URLSearchParams({
+      q: 'Prathyaksha',
+      college: 'Siddhadhri Engineering College',
+      department: 'Siddhadhri Engineering College',
+      graduationYear: '2026',
+      skill: 'mern stack',
+    });
+    await request(app).get(`/api/discovery?${filters}`).expect(200).expect((response) => {
+      expect(response.body.items).toHaveLength(0);
+    });
+
+    const submission = await request(app)
+      .post('/api/profile/submit')
+      .set('Authorization', `Bearer ${token}`)
+      .expect(201);
+    await request(app).get(`/api/discovery?${filters}`).expect(200).expect((response) => {
+      expect(response.body.items).toHaveLength(0);
+    });
+    await request(app)
+      .patch(`/api/admin/submissions/${submission.body.submission._id}/review`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ decision: 'approved' })
+      .expect(200);
+    const approvedResults = await request(app).get(`/api/discovery?${filters}`).expect(200);
+    expect(approvedResults.body.items).toEqual([
+      expect.objectContaining({
+        name: 'Prathyaksha',
+        college: 'Siddhadhri Engineering College',
+        department: 'Siddhadhri Engineering College',
+        graduationYear: 2026,
+        skills: ['MERN Stack'],
+        projects: [expect.objectContaining({ title: 'Public MERN Showcase', technologies: ['React', 'Express', 'MongoDB'] })],
+        education: [expect.objectContaining({ institution: 'Public Engineering College', degree: 'B.Tech' })],
+        certifications: [expect.objectContaining({ name: 'Public Cloud Certificate' })],
+        achievements: [expect.objectContaining({ title: 'Public Hackathon Finalist' })],
+      }),
+    ]);
+    expect(JSON.stringify(approvedResults.body)).not.toContain('PRIVATE_DISCOVERY_PROJECT');
+    expect(approvedResults.body.items[0]).not.toHaveProperty('email');
+    expect(approvedResults.body.items[0]).not.toHaveProperty('phone');
+    expect(approvedResults.body.featured.map((profile) => profile.slug)).toContain('prathyaksha');
+    expect(approvedResults.body.recent.map((profile) => profile.slug)).toContain('prathyaksha');
+    expect(approvedResults.body.categories.map((category) => category.label)).toEqual(expect.arrayContaining(['Developers', 'Designers', 'AI / ML', 'Web']));
+    const technologyResults = await request(app)
+      .get('/api/discovery?college=Siddhadhri%20Engineering%20College&technology=MongoDB')
+      .expect(200);
+    expect(technologyResults.body.items.map((profile) => profile.name)).toContain('Prathyaksha');
+    const categoryResults = await request(app)
+      .get('/api/discovery?college=Siddhadhri%20Engineering%20College&category=project%3AWeb')
+      .expect(200);
+    expect(categoryResults.body.items.map((profile) => profile.name)).toContain('Prathyaksha');
+    const privateCategoryResults = await request(app)
+      .get('/api/discovery?college=Siddhadhri%20Engineering%20College&category=project%3AAI%2FML')
+      .expect(200);
+    expect(privateCategoryResults.body.total).toBe(0);
+    await StudentProfile.updateOne(
+      { userId: registration.body.user.id },
+      { $set: { 'sectionVisibility.achievements': false } },
+    );
+    const hiddenAchievements = await request(app).get(`/api/discovery?${filters}`).expect(200);
+    expect(hiddenAchievements.body.items[0].achievements).toEqual([]);
+    await StudentProfile.updateOne(
+      { userId: registration.body.user.id },
+      { $set: { 'sectionVisibility.achievements': true, 'sectionVisibility.projects': false } },
+    );
+    const hiddenProjects = await request(app)
+      .get('/api/discovery?college=Siddhadhri%20Engineering%20College&technology=MongoDB')
+      .expect(200);
+    expect(hiddenProjects.body.total).toBe(0);
+    const hiddenProjectCategory = await request(app)
+      .get('/api/discovery?college=Siddhadhri%20Engineering%20College&category=project%3AWeb')
+      .expect(200);
+    expect(hiddenProjectCategory.body.total).toBe(0);
+    await StudentProfile.updateOne(
+      { userId: registration.body.user.id },
+      { $set: { 'sectionVisibility.projects': true } },
+    );
+    await request(app).get('/api/discovery?sort=unknown').expect(400);
+
+    const recentRegistration = await request(app)
+      .post('/api/auth/register')
+      .send({ name: 'Recent Candidate', email: 'recent-candidate@example.com', password: 'recent-candidate-secure-password' })
+      .expect(201);
+    const recentToken = recentRegistration.body.token;
+    await request(app)
+      .patch('/api/profile')
+      .set('Authorization', `Bearer ${recentToken}`)
+      .send({
+        headline: 'Newly published designer',
+        about: 'A new public designer portfolio.',
+        college: 'Siddhadhri Engineering College',
+        department: 'Siddhadhri Engineering College',
+        graduationYear: 2027,
+      })
+      .expect(200);
+    await request(app)
+      .post('/api/items/skill')
+      .set('Authorization', `Bearer ${recentToken}`)
+      .send({ payload: { name: 'Visual Design', category: 'Design' }, isPublic: true })
+      .expect(201);
+    await request(app)
+      .post('/api/items/skill')
+      .set('Authorization', `Bearer ${recentToken}`)
+      .send({ payload: { name: 'MERN Stack', category: 'Full Stack' }, isPublic: true })
+      .expect(201);
+    const recentSubmission = await request(app)
+      .post('/api/profile/submit')
+      .set('Authorization', `Bearer ${recentToken}`)
+      .expect(201);
+    await request(app)
+      .patch(`/api/admin/submissions/${recentSubmission.body.submission._id}/review`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ decision: 'approved' })
+      .expect(200);
+
+    const firstPage = await request(app).get('/api/discovery?sort=recent&page=1&limit=1').expect(200);
+    expect(firstPage.body).toMatchObject({ page: 1, limit: 1 });
+    expect(firstPage.body.total).toBeGreaterThanOrEqual(2);
+    expect(firstPage.body.pages).toBe(firstPage.body.total);
+    expect(firstPage.body.items[0].name).toBe('Recent Candidate');
+    const secondPage = await request(app).get('/api/discovery?sort=recent&page=2&limit=1').expect(200);
+    expect(secondPage.body.items[0].name).toBe('Prathyaksha');
+    expect(firstPage.body.recent[0].name).toBe('Recent Candidate');
+    expect(firstPage.body.featured.map((profile) => profile.name)).toContain('Prathyaksha');
+    const relevant = await request(app)
+      .get('/api/discovery?college=Siddhadhri%20Engineering%20College&department=Siddhadhri%20Engineering%20College&skill=MERN%20Stack&sort=relevant')
+      .expect(200);
+    expect(relevant.body.items.map((profile) => profile.name)).toEqual(['Prathyaksha', 'Recent Candidate']);
+    const designerResults = await request(app).get('/api/discovery?category=designers').expect(200);
+    expect(designerResults.body.items.map((profile) => profile.name)).toContain('Recent Candidate');
+    const configuredCategoryResults = await request(app).get('/api/discovery?category=skill%3ADesign').expect(200);
+    expect(configuredCategoryResults.body.items.map((profile) => profile.name)).toContain('Recent Candidate');
+  });
+
+  test('profile image upload validates image content, persists its URL, and replaces old files', async () => {
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
+    await request(app)
+      .post('/api/profile/image')
+      .attach('image', png, { filename: 'avatar.png', contentType: 'image/png' })
+      .expect(401);
+
+    const firstUpload = await request(app)
+      .post('/api/profile/image')
+      .set('Authorization', `Bearer ${otherToken}`)
+      .attach('image', png, { filename: 'avatar.png', contentType: 'image/png' })
+      .expect(201);
+    expect(firstUpload.body.imageUrl).toMatch(/^\/api\/media\/profile\/[a-f0-9-]{36}\.png$/i);
+    const storedProfile = await request(app)
+      .get('/api/profile')
+      .set('Authorization', `Bearer ${otherToken}`)
+      .expect(200);
+    expect(storedProfile.body.profile.brandKit.profileImageUrl).toBe(firstUpload.body.imageUrl);
+    expect(storedProfile.body.profile.approvalStatus).toBe('draft');
+
+    const imagePath = firstUpload.body.imageUrl.replace(/^\/api/, '');
+    await request(app)
+      .get(`/api${imagePath}`)
+      .expect(200)
+      .expect('Content-Type', 'image/png');
+    await expect(fs.readFile(path.join(testProfileImageDirectory, path.basename(firstUpload.body.imageUrl))))
+      .resolves.toEqual(png);
+    await request(app)
+      .patch('/api/profile')
+      .set('Authorization', `Bearer ${otherToken}`)
+      .send({ brandKit: storedProfile.body.profile.brandKit })
+      .expect(200);
+
+    const replacement = await request(app)
+      .post('/api/profile/image')
+      .set('Authorization', `Bearer ${otherToken}`)
+      .attach('image', png, { filename: 'replacement.png', contentType: 'image/png' })
+      .expect(201);
+    expect(replacement.body.imageUrl).not.toBe(firstUpload.body.imageUrl);
+    await request(app).get(`/api${imagePath}`).expect(404);
+    await request(app)
+      .post('/api/profile/image')
+      .set('Authorization', `Bearer ${otherToken}`)
+      .attach('image', Buffer.from('not an image'), { filename: 'fake.png', contentType: 'image/png' })
+      .expect(400);
+  });
+
+  test('skill evidence is owner-scoped, admin-reviewed, and public only after portfolio approval', async () => {
+    const skill = await request(app)
+      .post('/api/items/skill')
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({ payload: { name: 'React', category: 'Frontend', level: 85 }, isPublic: true })
+      .expect(201);
+    const evidence = await request(app)
+      .post('/api/items/skill-verification')
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({ payload: { skill: 'React', evidenceType: 'repository', evidenceUrl: 'https://github.com/example/react-project', projectTitle: 'Portfolio UI', notes: 'Reusable accessible components' } })
+      .expect(201);
+    expect(evidence.body.item).toMatchObject({ status: 'pending', isPublic: false });
+
+    await request(app)
+      .get('/api/admin/skill-verifications')
+      .set('Authorization', `Bearer ${scopedAdminToken}`)
+      .expect(403);
+    const queue = await request(app)
+      .get('/api/admin/skill-verifications')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .expect(200);
+    expect(queue.body.items).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: evidence.body.item.id, skill: 'React', owner: expect.objectContaining({ email: 'owner@example.com' }) }),
+    ]));
+    await request(app)
+      .patch(`/api/admin/skill-verifications/${evidence.body.item.id}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ decision: 'rejected', note: 'x' })
+      .expect(400);
+    const reviewed = await request(app)
+      .patch(`/api/admin/skill-verifications/${evidence.body.item.id}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ decision: 'verified' })
+      .expect(200);
+    expect(reviewed.body.item).toMatchObject({ status: 'verified', isPublic: false });
+    await request(app)
+      .patch(`/api/admin/skill-verifications/${evidence.body.item.id}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ decision: 'verified' })
+      .expect(404);
+
+    const privatePublicView = await request(app).get(`/api/public/${ownerProfile.slug}`).expect(404);
+    expect(privatePublicView.body.message).toMatch(/Published portfolio/);
+    const publishedEvidence = await request(app)
+      .patch(`/api/items/skill-verification/${evidence.body.item.id}`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({
+        payload: { skill: 'React', evidenceType: 'repository', evidenceUrl: 'https://github.com/example/react-project', projectTitle: 'Portfolio UI', notes: 'Reusable accessible components' },
+        isPublic: true,
+      })
+      .expect(200);
+    expect(publishedEvidence.body.item.isPublic).toBe(true);
+
+    const submitted = await request(app)
+      .post('/api/profile/submit')
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .expect(201);
+    await request(app)
+      .patch(`/api/admin/submissions/${submitted.body.submission._id}/review`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ decision: 'approved' })
+      .expect(200);
+    await PortfolioSubmission.deleteOne({ _id: submitted.body.submission._id });
+    await Notification.deleteMany({ relatedId: submitted.body.submission._id });
+    const publicProfile = await request(app).get(`/api/public/${ownerProfile.slug}`).expect(200);
+    expect(publicProfile.body.profile.items).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        id: skill.body.item.id,
+        verificationStatus: 'verified',
+        verificationEvidence: [expect.objectContaining({ evidenceType: 'repository', evidenceUrl: 'https://github.com/example/react-project' })],
+      }),
+    ]));
+    expect(publicProfile.body.profile.items).not.toEqual(expect.arrayContaining([
+      expect.objectContaining({ reviewerNote: expect.anything() }),
+    ]));
+  });
+
+  test('code examples and interview practice stay private and save progress to MongoDB', async () => {
+    const example = await request(app)
+      .post('/api/items/code-example')
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({ payload: { title: 'Safe array map', language: 'javascript', code: 'const doubled = values.map(value => value * 2);', description: 'Transform an array without mutation.' }, isPublic: true })
+      .expect(201);
+    expect(example.body.item.isPublic).toBe(false);
+    await request(app)
+      .post('/api/items/interview-question')
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({ payload: { question: 'How does React reconcile updates?', answer: 'React compares the rendered element trees.', explanation: 'Reconciliation determines the minimal updates.', category: 'React', difficulty: 'intermediate', challenge: 'Explain keyed lists.' } })
+      .expect(201);
+    const ownerQuestions = await request(app)
+      .get('/api/items/interview-question')
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .expect(200);
+    expect(ownerQuestions.body.items).toHaveLength(1);
+    const question = ownerQuestions.body.items[0];
+    expect(question).toMatchObject({ attempts: 0, mastered: false, isPublic: false });
+
+    await request(app)
+      .get('/api/items/interview-question')
+      .set('Authorization', `Bearer ${otherToken}`)
+      .expect(200)
+      .expect((response) => expect(response.body.items).toHaveLength(0));
+    const publicProfile = await request(app).get(`/api/public/${ownerProfile.slug}`).expect(200);
+    expect(publicProfile.body.profile.items).not.toEqual(expect.arrayContaining([
+      expect.objectContaining({ type: 'code-example' }),
+      expect.objectContaining({ type: 'interview-question' }),
+    ]));
+
+    await request(app)
+      .patch(`/api/items/interview-question/${question.id}`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({
+        payload: {
+          question: question.question,
+          answer: question.answer,
+          explanation: question.explanation,
+          category: question.category,
+          difficulty: question.difficulty,
+          challenge: question.challenge,
+          attempts: 1,
+          mastered: true,
+          lastPracticedAt: new Date().toISOString(),
+        },
+      })
+      .expect(200)
+      .expect((response) => expect(response.body.item).toMatchObject({ attempts: 1, mastered: true, isPublic: false }));
+  });
+
+  test('contact CRM submissions and records stay owner-scoped with private workflow history', async () => {
+    await request(app)
+      .post(`/api/crm/contact/${ownerProfile.slug}`)
+      .send({
+        name: 'Recruiter Example',
+        email: 'recruiter@example.com',
+        message: 'I would like to discuss your recent project.',
+        ownerId: otherToken,
+      })
+      .expect(201);
+    const ownerList = await request(app)
+      .get('/api/crm/messages?status=new')
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .expect(200);
+    expect(ownerList.body.messages).toHaveLength(1);
+    expect(ownerList.body.messages[0]).toMatchObject({
+      senderEmail: 'recruiter@example.com',
+      status: 'new',
+      priority: 'normal',
+    });
+    const messageId = ownerList.body.messages[0]._id;
+    expect((await request(app).get('/api/crm/messages').set('Authorization', `Bearer ${otherToken}`).expect(200)).body.messages).toHaveLength(0);
+
+    const followUpAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+    const updated = await request(app)
+      .patch(`/api/crm/messages/${messageId}`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({ status: 'interview', priority: 'high', privateNotes: 'Schedule a first-round call.', followUpAt })
+      .expect(200);
+    expect(updated.body.message).toMatchObject({ status: 'interview', priority: 'high', privateNotes: 'Schedule a first-round call.' });
+    expect(updated.body.message.statusHistory.map((entry) => entry.status)).toEqual(['new', 'interview']);
+    await request(app)
+      .patch(`/api/crm/messages/${messageId}`)
+      .set('Authorization', `Bearer ${otherToken}`)
+      .send({ status: 'archived' })
+      .expect(404);
+    await request(app)
+      .get('/api/crm/messages')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .expect(403);
     await request(app)
       .delete('/api/resume')
       .set('Authorization', `Bearer ${ownerToken}`)
@@ -236,6 +792,9 @@ describe('Helpora portfolio review, privacy, and ownership', () => {
     await request(app).get('/api/admin/overview')
       .set('Authorization', `Bearer ${ownerToken}`)
       .expect(403);
+    await request(app).get('/api/admin/activity')
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .expect(403);
     await request(app).get(`/api/admin/users/${ownerId}`)
       .set('Authorization', `Bearer ${ownerToken}`)
       .expect(403);
@@ -248,6 +807,110 @@ describe('Helpora portfolio review, privacy, and ownership', () => {
       .expect(200);
     expect(profile.body.profile.about).toBe('Updated after publication.');
     expect(profile.body.student).not.toHaveProperty('password');
+  });
+
+  test('admin activity feed returns limited audit data only to administrators', async () => {
+    const response = await request(app)
+      .get('/api/admin/activity')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .expect(200);
+    expect(response.body.activities.length).toBeLessThanOrEqual(12);
+    expect(response.body.activities).toEqual(expect.arrayContaining([
+      expect.objectContaining({ actor: 'Platform Admin', action: 'portfolio_rejected' }),
+    ]));
+    expect(response.body.activities[0]).not.toHaveProperty('ip');
+    expect(response.body.activities[0]).not.toHaveProperty('details');
+  });
+
+  test('admin student directory supports validated filters, sorting, and pagination', async () => {
+    const response = await request(app)
+      .get('/api/admin/users?page=1&limit=1&status=active&sortBy=name&sortOrder=asc')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .expect(200);
+    expect(response.body).toMatchObject({ page: 1, limit: 1, sortBy: 'name', sortOrder: 'asc', status: 'active' });
+    expect(response.body.users).toHaveLength(1);
+    expect(response.body.total).toBeGreaterThanOrEqual(2);
+    await request(app)
+      .get('/api/admin/users?status=unknown')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .expect(400);
+  });
+
+  test('owner access and assigned admin permissions are enforced on the server', async () => {
+    await request(app)
+      .get('/api/admin/overview')
+      .set('Authorization', `Bearer ${scopedAdminToken}`)
+      .expect(403);
+    await request(app)
+      .get('/api/admin/activity')
+      .set('Authorization', `Bearer ${scopedAdminToken}`)
+      .expect(200);
+    await request(app)
+      .get('/api/admin/overview')
+      .set('Authorization', `Bearer ${platformOwnerToken}`)
+      .expect(200);
+    await request(app)
+      .get('/api/admin/users')
+      .set('Authorization', `Bearer ${scopedAdminToken}`)
+      .expect(403);
+    await request(app)
+      .patch(`/api/admin/admins/${scopedAdminId}/permissions`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ permissions: ['users:read'] })
+      .expect(403);
+    await request(app)
+      .patch(`/api/admin/admins/${scopedAdminId}/permissions`)
+      .set('Authorization', `Bearer ${platformOwnerToken}`)
+      .send({ permissions: ['users:read'] })
+      .expect(200)
+      .expect((response) => expect(response.body.admin.permissions).toEqual(['users:read']));
+    await request(app)
+      .get('/api/admin/users')
+      .set('Authorization', `Bearer ${scopedAdminToken}`)
+      .expect(200);
+  });
+
+  test('only an owner can provision a scoped admin account', async () => {
+    await request(app)
+      .post('/api/admin/admins')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        name: 'Blocked Admin',
+        email: 'blocked-admin@example.com',
+        password: 'a-strong-admin-password',
+        permissions: ['audit:read'],
+      })
+      .expect(403);
+
+    const response = await request(app)
+      .post('/api/admin/admins')
+      .set('Authorization', `Bearer ${platformOwnerToken}`)
+      .send({
+        name: 'Content Admin',
+        email: 'content-admin@example.com',
+        password: 'a-strong-admin-password',
+        permissions: ['content:manage', 'audit:read'],
+      })
+      .expect(201);
+    expect(response.body.admin).toMatchObject({
+      name: 'Content Admin',
+      role: 'admin',
+      permissions: ['content:manage', 'audit:read'],
+    });
+    expect(response.body.admin).not.toHaveProperty('password');
+    const provisioned = await User.findOne({ email: 'content-admin@example.com' }).select('+password +permissions');
+    expect(await provisioned.comparePassword('a-strong-admin-password')).toBe(true);
+
+    await request(app)
+      .post('/api/admin/admins')
+      .set('Authorization', `Bearer ${platformOwnerToken}`)
+      .send({
+        name: 'Invalid Admin',
+        email: 'invalid-admin@example.com',
+        password: 'a-strong-admin-password',
+        permissions: ['database:delete'],
+      })
+      .expect(400);
   });
 
   test('public platform config retains editable default categories', async () => {

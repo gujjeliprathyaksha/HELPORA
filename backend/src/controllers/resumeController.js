@@ -21,7 +21,7 @@ function storedPath(storedName) {
 
 async function getMine(req, res) {
   const resume = await Resume.findOne({ userId: req.user.id })
-    .select('originalName size isPublic createdAt updatedAt')
+    .select('originalName size isPublic downloadCount createdAt updatedAt')
     .lean();
   return res.json({ resume });
 }
@@ -100,8 +100,13 @@ async function setVisibility(req, res) {
 async function downloadMine(req, res, next) {
   const resume = await Resume.findOne({ userId: req.user.id }).lean();
   if (!resume) return res.status(404).json({ message: 'Resume not found' });
-  return res.download(storedPath(resume.storedName), resume.originalName, (error) => {
-    if (error && !res.headersSent) next(error);
+  return res.download(storedPath(resume.storedName), resume.originalName, async (error) => {
+    if (error) return next(error);
+    try {
+      await Resume.updateOne({ _id: resume._id }, { $inc: { downloadCount: 1 } });
+    } catch (trackingError) {
+      return next(trackingError);
+    }
   });
 }
 
@@ -123,8 +128,13 @@ async function downloadPublic(req, res, next) {
   if (!owner?.isActive) return res.status(404).json({ message: 'Public resume not found' });
   const resume = await Resume.findOne({ userId: profile.userId, isPublic: true }).lean();
   if (!resume) return res.status(404).json({ message: 'Public resume not found' });
-  return res.download(storedPath(resume.storedName), resume.originalName, (error) => {
-    if (error && !res.headersSent) next(error);
+  return res.download(storedPath(resume.storedName), resume.originalName, async (error) => {
+    if (error) return next(error);
+    try {
+      await Resume.updateOne({ _id: resume._id }, { $inc: { downloadCount: 1 } });
+    } catch (trackingError) {
+      return next(trackingError);
+    }
   });
 }
 

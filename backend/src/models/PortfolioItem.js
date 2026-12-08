@@ -5,7 +5,7 @@ const portfolioItemSchema = new mongoose.Schema({
   type: {
     type: String,
     required: true,
-    enum: ['skill', 'project', 'education', 'certification', 'experience', 'internship', 'fellowship', 'achievement', 'social-link', 'career-preference'],
+    enum: ['skill', 'project', 'education', 'certification', 'experience', 'internship', 'fellowship', 'achievement', 'social-link', 'career-preference', 'blog', 'testimonial', 'learning', 'code-example', 'interview-question', 'skill-verification'],
   },
   payload: { type: mongoose.Schema.Types.Mixed, required: true },
   isPublic: { type: Boolean, default: true },

@@ -1,9 +1,6 @@
 const Joi = require('joi');
 
-const localizedPayload = Joi.object().pattern(/^[a-zA-Z][a-zA-Z0-9_-]{0,49}$/, Joi.alternatives().try(
-  Joi.string().max(5000), Joi.number(), Joi.boolean(),
-  Joi.array().items(Joi.string().max(1000)).max(100),
-)).min(1).max(50);
+const localizedPayload = Joi.object().min(1).max(100).unknown(true);
 
 const schemas = {
   register: Joi.object({
@@ -32,9 +29,47 @@ const schemas = {
     theme: Joi.object({
       layout: Joi.string().trim().min(1).max(50),
       primaryColor: Joi.string().pattern(/^#[0-9a-fA-F]{6}$/),
+      secondaryColor: Joi.string().pattern(/^#[0-9a-fA-F]{6}$/),
       backgroundColor: Joi.string().pattern(/^#[0-9a-fA-F]{6}$/),
+      gradientStart: Joi.string().pattern(/^#[0-9a-fA-F]{6}$/),
+      gradientEnd: Joi.string().pattern(/^#[0-9a-fA-F]{6}$/),
       font: Joi.string().trim().max(50),
+      animationEnabled: Joi.boolean(),
     }).min(1),
+    brandKit: Joi.object({
+      monogram: Joi.string().trim().max(5).allow(''),
+      logoUrl: Joi.string().uri({ scheme: ['http', 'https'] }).max(2048).allow(''),
+      profileImageUrl: Joi.alternatives().try(
+        Joi.string().uri({ scheme: ['http', 'https'] }).max(2048),
+        Joi.string().pattern(/^\/api\/media\/profile\/[a-f0-9-]{36}\.(?:png|jpg|webp)$/i).max(2048),
+      ).allow(''),
+      bannerUrl: Joi.string().uri({ scheme: ['http', 'https'] }).max(2048).allow(''),
+      accentColor: Joi.string().pattern(/^#[0-9a-fA-F]{6}$/),
+      secondaryColor: Joi.string().pattern(/^#[0-9a-fA-F]{6}$/),
+    }).min(1),
+    translations: Joi.object({
+      en: Joi.object({
+        headline: Joi.string().max(180).allow(''),
+        about: Joi.string().max(5000).allow(''),
+        careerObjective: Joi.string().max(3000).allow(''),
+        metaTitle: Joi.string().max(180).allow(''),
+        metaDescription: Joi.string().max(300).allow(''),
+      }).min(1),
+      te: Joi.object({
+        headline: Joi.string().max(180).allow(''),
+        about: Joi.string().max(5000).allow(''),
+        careerObjective: Joi.string().max(3000).allow(''),
+        metaTitle: Joi.string().max(180).allow(''),
+        metaDescription: Joi.string().max(300).allow(''),
+      }).min(1),
+      hi: Joi.object({
+        headline: Joi.string().max(180).allow(''),
+        about: Joi.string().max(5000).allow(''),
+        careerObjective: Joi.string().max(3000).allow(''),
+        metaTitle: Joi.string().max(180).allow(''),
+        metaDescription: Joi.string().max(300).allow(''),
+      }).min(1),
+    }).max(3),
   }).min(1),
   item: Joi.object({
     payload: localizedPayload.required(),
@@ -46,6 +81,9 @@ const schemas = {
     department: Joi.string().trim().max(150).allow(''),
     graduationYear: Joi.number().integer().min(1900).max(2200),
     skill: Joi.string().trim().max(100).allow(''),
+    technology: Joi.string().trim().max(100).allow(''),
+    category: Joi.string().trim().max(120).allow(''),
+    sort: Joi.string().valid('relevant', 'recent').default('relevant'),
     page: Joi.number().integer().min(1).default(1),
     limit: Joi.number().integer().min(1).max(50).default(12),
   }),
@@ -66,6 +104,14 @@ const schemas = {
     password: Joi.string().min(8).max(128).required(),
   }),
   resumeVisibility: Joi.object({ isPublic: Joi.boolean().required() }),
+  skillVerificationReview: Joi.object({
+    decision: Joi.string().valid('verified', 'rejected').required(),
+    note: Joi.string().trim().max(500).when('decision', {
+      is: 'rejected',
+      then: Joi.string().min(5).required(),
+      otherwise: Joi.string().allow('').default(''),
+    }),
+  }),
 };
 
 function validate(schema, source = 'body') {
