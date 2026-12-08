@@ -1,0 +1,34 @@
+const mongoose = require('mongoose');
+
+const themeSchema = new mongoose.Schema({
+  layout: { type: String, default: 'modern', maxlength: 50 },
+  primaryColor: { type: String, default: '#8b5cf6', match: /^#[0-9a-fA-F]{6}$/ },
+  backgroundColor: { type: String, default: '#080b18', match: /^#[0-9a-fA-F]{6}$/ },
+  font: { type: String, default: 'system', maxlength: 50 },
+}, { _id: false });
+
+const studentProfileSchema = new mongoose.Schema({
+  userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, unique: true, index: true },
+  slug: { type: String, required: true, unique: true, lowercase: true, trim: true, match: /^[a-z0-9]+(?:-[a-z0-9]+)*$/ },
+  headline: { type: String, default: '', maxlength: 180 },
+  about: { type: String, default: '', maxlength: 5000 },
+  college: { type: String, default: '', maxlength: 200 },
+  degree: { type: String, default: '', maxlength: 150 },
+  department: { type: String, default: '', maxlength: 150 },
+  graduationYear: { type: Number, min: 1900, max: 2200, default: null },
+  location: { type: String, default: '', maxlength: 200 },
+  careerObjective: { type: String, default: '', maxlength: 3000 },
+  phone: { type: String, default: '', maxlength: 40 },
+  emailPublic: { type: Boolean, default: false },
+  phonePublic: { type: Boolean, default: false },
+  isPublished: { type: Boolean, default: false },
+  approvalStatus: { type: String, enum: ['draft', 'pending', 'approved', 'rejected'], default: 'draft', index: true },
+  rejectionReason: { type: String, default: '', maxlength: 500 },
+  submittedAt: { type: Date, default: null },
+  approvedAt: { type: Date, default: null },
+  sectionVisibility: { type: Map, of: Boolean, default: {} },
+  theme: { type: themeSchema, default: () => ({}) },
+}, { timestamps: true });
+
+studentProfileSchema.index({ isPublished:  1, college: 1, department: 1, graduationYear: 1 });
+module.exports = mongoose.models.StudentProfile || mongoose.model('StudentProfile', studentProfileSchema);
