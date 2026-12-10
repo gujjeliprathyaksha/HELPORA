@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { API_URL, api } from './api.js'
-import QRCode from 'qrcode'
 import { Loading, Notice, SectionEmblem, SectionTitle } from './components.jsx'
+import PortfolioQR from './components/PortfolioQR.jsx'
 import { PublicPortfolioPage } from './pages.jsx'
 
 function StudioPanel({ title, icon, eyebrow, children, className = '' }) {
@@ -60,7 +60,6 @@ export function PortfolioStudioPage() {
   const [checking, setChecking] = useState(false)
   const [error, setError] = useState('')
   const [actionError, setActionError] = useState('')
-  const [businessCardQr, setBusinessCardQr] = useState('')
 
   const load = async () => {
     setLoading(true)
@@ -91,21 +90,6 @@ export function PortfolioStudioPage() {
   }
 
   useEffect(() => { load() }, [])
-  useEffect(() => {
-    if (!profile?.slug || profile.approvalStatus !== 'approved' || !profile.isPublished) {
-      setBusinessCardQr('')
-      return undefined
-    }
-    let active = true
-    QRCode.toDataURL(`${window.location.origin}/portfolio/${encodeURIComponent(profile.slug)}`, {
-      errorCorrectionLevel: 'M',
-      margin: 2,
-      width: 240,
-      color: { dark: '#15132b', light: '#ffffff' },
-    }).then((url) => { if (active) setBusinessCardQr(url) })
-      .catch((requestError) => { if (active) setActionError(`Could not create the portfolio QR code: ${requestError.message}`) })
-    return () => { active = false }
-  }, [profile?.slug, profile?.approvalStatus, profile?.isPublished])
 
   const project = projects.find((item) => item.id === selectedProject) || projects[0]
   const selectedForCompare = useMemo(
@@ -254,7 +238,8 @@ export function PortfolioStudioPage() {
       </StudioPanel>
 
       <StudioPanel title="Digital business card" icon="contact" eyebrow="SHARE YOUR PORTFOLIO">
-        {businessCardQr ? <div className="business-card-qr"><img src={businessCardQr} alt={`QR code linking to ${profile.slug}`} /><div><strong>{profile.name}</strong><p className="muted">{profile.headline}</p><p className="muted small-text">QR contains only your public portfolio URL.</p><div className="actions"><a className="button button-outline small" href={businessCardQr} download={`${profile.slug}-qr.png`}>Download QR</a><a className="button button-outline small" href={`${API_URL}/public/${encodeURIComponent(profile.slug)}/business-card.vcf`}>Download vCard</a></div></div></div>
+        {profile?.slug && profile.approvalStatus === 'approved' && profile.isPublished
+          ? <div className="business-card-qr"><PortfolioQR value={`/portfolio/${encodeURIComponent(profile.publicId || profile.slug)}`} filename={`${profile.slug}-portfolio`} /><div><strong>{profile.name}</strong><p className="muted">{profile.headline}</p><p className="muted small-text">QR contains only your public portfolio URL.</p><a className="button button-outline small" href={`${API_URL}/public/${encodeURIComponent(profile.slug)}/business-card.vcf`}>Download vCard</a></div></div>
           : <div className="empty-state"><h3>Publish approval required</h3><p className="muted">Your QR and vCard are available after your portfolio is approved and published.</p></div>}
       </StudioPanel>
 

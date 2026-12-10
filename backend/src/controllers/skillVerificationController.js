@@ -43,6 +43,7 @@ async function review(req, res) {
     }),
     Notification.create({
       userId: item.userId,
+      ...(item.workspaceId ? { workspaceId: item.workspaceId } : {}),
       recipientRole: 'student',
       relatedId: item._id,
       type: `skill_evidence_${req.body.decision}`,

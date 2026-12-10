@@ -1,6 +1,7 @@
 const Joi = require('joi');
 const PortfolioItem = require('../models/PortfolioItem');
 const { moveToDraftAfterChange } = require('../services/portfolioReviewService');
+const { workspaceFields, workspaceOwnerFilter } = require('../utils/workspace');
 
 const schemas = {
   skill: Joi.object({ name: Joi.string().trim().min(1).max(100).required(), category: Joi.string().trim().min(1).max(100).required(), level: Joi.number().min(0).max(100), isPublic: Joi.boolean() }),
@@ -100,7 +101,7 @@ function checkedPayload(type, payload) {
 async function listMine(req, res) {
   const { type } = req.params;
   if (!allowedTypes.includes(type)) return res.status(400).json({ message: 'Unsupported portfolio section' });
-  const items = await PortfolioItem.find({ userId: req.user.id, type }).sort({ createdAt: -1 }).lean();
+  const items = await PortfolioItem.find({ ...workspaceOwnerFilter(req.user), type }).sort({ createdAt: -1 }).lean();
   return res.json({ items: items.map(({ _id, payload, isPublic, createdAt, updatedAt }) => ({ id: _id, ...payload, isPublic, createdAt, updatedAt })) });
 }
 
@@ -108,11 +109,12 @@ async function create(req, res) {
   const { type } = req.params;
   const validated = checkedPayload(type, req.body.payload);
   if (validated.error) return res.status(400).json({ message: validated.error });
-  const count = await PortfolioItem.countDocuments({ userId: req.user.id, type });
+  const count = await PortfolioItem.countDocuments({ ...workspaceOwnerFilter(req.user), type });
   if (count >= 500) return res.status(409).json({ message: 'This section reached its 500-item storage limit' });
-  if (!dashboardOnlyTypes.has(type)) await moveToDraftAfterChange(req.user.id, 'Portfolio content was updated.');
+  if (!dashboardOnlyTypes.has(type)) await moveToDraftAfterChange(req.user.id, 'Portfolio content was updated.', req.user.workspaceId);
   const item = await PortfolioItem.create({
     userId: req.user.id,
+    ...workspaceFields(req.user),
     type,
     payload: type === 'skill-verification' ? { ...validated.value, status: 'pending', reviewerNote: '' } : validated.value,
     isPublic: dashboardOnlyTypes.has(type) ? false : req.body.isPublic !== false && validated.value.isPublic !== false,
@@ -124,7 +126,7 @@ async function update(req, res) {
   const { type } = req.params;
   const validated = checkedPayload(type, req.body.payload);
   if (validated.error) return res.status(400).json({ message: validated.error });
-  const item = await PortfolioItem.findOne({ _id: req.params.id, userId: req.user.id, type });
+  const item = await PortfolioItem.findOne({ _id: req.params.id, ...workspaceOwnerFilter(req.user), type });
   if (!item) return res.status(404).json({ message: 'Portfolio item not found' });
   const isSkillEvidence = type === 'skill-verification';
   const changedEvidence = isSkillEvidence
@@ -134,9 +136,9 @@ async function update(req, res) {
     && item.payload.status === 'verified'
     && (typeof req.body.isPublic === 'boolean' ? req.body.isPublic : item.isPublic);
   if (isSkillEvidence && item.payload.status === 'verified') {
-    if (item.isPublic !== nextEvidencePublic) await moveToDraftAfterChange(req.user.id, 'Verified skill evidence visibility was updated.');
+    if (item.isPublic !== nextEvidencePublic) await moveToDraftAfterChange(req.user.id, 'Verified skill evidence visibility was updated.', req.user.workspaceId);
   } else if (!dashboardOnlyTypes.has(type)) {
-    await moveToDraftAfterChange(req.user.id, 'Portfolio content was updated.');
+    await moveToDraftAfterChange(req.user.id, 'Portfolio content was updated.', req.user.workspaceId);
   }
   if (type === 'skill-verification') {
     item.payload = {
@@ -154,10 +156,10 @@ async function update(req, res) {
 }
 
 async function remove(req, res) {
-  const item = await PortfolioItem.findOne({ _id: req.params.id, userId: req.user.id, type: req.params.type });
+  const item = await PortfolioItem.findOne({ _id: req.params.id, ...workspaceOwnerFilter(req.user), type: req.params.type });
   if (!item) return res.status(404).json({ message: 'Portfolio item not found' });
   if (!privateManagementTypes.has(req.params.type) && (req.params.type !== 'skill-verification' || item.isPublic)) {
-    await moveToDraftAfterChange(req.user.id, 'Portfolio content was updated.');
+    await moveToDraftAfterChange(req.user.id, 'Portfolio content was updated.', req.user.workspaceId);
   }
   await item.deleteOne();
   return res.json({ deleted: true });

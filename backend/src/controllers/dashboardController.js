@@ -4,16 +4,18 @@ const Resume = require('../models/Resume');
 const StudentProfile = require('../models/StudentProfile');
 const PlatformConfig = require('../models/PlatformConfig');
 const Notification = require('../models/Notification');
+const { workspaceOwnerFilter } = require('../utils/workspace');
 
 async function overview(req, res) {
+  const ownerFilter = workspaceOwnerFilter(req.user);
   const [totalProjects, totalSkills, totalVisitors, resume, profile, config, recentActivities] = await Promise.all([
-    PortfolioItem.countDocuments({ userId: req.user.id, type: 'project' }),
-    PortfolioItem.countDocuments({ userId: req.user.id, type: 'skill' }),
-    PortfolioVisit.countDocuments({ ownerId: req.user.id }),
-    Resume.findOne({ userId: req.user.id }).select('downloadCount').lean(),
-    StudentProfile.findOne({ userId: req.user.id }).select('approvalStatus isPublished sectionVisibility').lean(),
+    PortfolioItem.countDocuments({ ...ownerFilter, type: 'project' }),
+    PortfolioItem.countDocuments({ ...ownerFilter, type: 'skill' }),
+    PortfolioVisit.countDocuments(workspaceOwnerFilter(req.user, 'ownerId')),
+    Resume.findOne(ownerFilter).select('downloadCount').lean(),
+    StudentProfile.findOne(ownerFilter).select('approvalStatus isPublished sectionVisibility').lean(),
     PlatformConfig.findOne({ key: 'platform' }).select('sections').lean(),
-    Notification.find({ userId: req.user.id })
+    Notification.find({ ...ownerFilter, recipientRole: 'student' })
       .select('type title message createdAt')
       .sort({ createdAt: -1 })
       .limit(6)
@@ -28,6 +30,7 @@ async function overview(req, res) {
   const publishedArticles = canShowArticles
     ? await PortfolioItem.countDocuments({
       userId: req.user.id,
+      ...(req.user.workspaceId ? { workspaceId: req.user.workspaceId } : {}),
       type: 'blog',
       isPublic: true,
       'payload.status': 'published',

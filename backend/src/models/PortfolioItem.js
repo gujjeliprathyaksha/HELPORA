@@ -2,6 +2,7 @@ const mongoose = require('mongoose');
 
 const portfolioItemSchema = new mongoose.Schema({
   userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+  workspaceId: { type: mongoose.Schema.Types.ObjectId, ref: 'Workspace', default: null, index: true },
   type: {
     type: String,
     required: true,

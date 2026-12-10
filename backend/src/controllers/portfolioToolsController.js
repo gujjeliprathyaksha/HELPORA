@@ -8,6 +8,7 @@ const User = require('../models/User');
 const Resume = require('../models/Resume');
 const PlatformConfig = require('../models/PlatformConfig');
 const { getPublicItems } = require('./profileController');
+const { workspaceOwnerFilter } = require('../utils/workspace');
 
 const allowedJourneyEvents = new Set(['page', 'section', 'project', 'resume']);
 
@@ -21,16 +22,17 @@ function hashSession(ownerId, sessionId) {
 async function recordJourneyEvent(req, res) {
   const { eventType, sessionId, target = '' } = req.body;
   const profile = await StudentProfile.findOne({
-    slug: req.params.slug,
+    $or: [{ slug: req.params.slug }, { publicId: req.params.slug }],
     isPublished: true,
     approvalStatus: 'approved',
-  }).select('userId').lean();
+  }).select('userId workspaceId').lean();
   if (!profile) return res.status(404).json({ message: 'Published portfolio not found' });
   if (!allowedJourneyEvents.has(eventType) || !/^[0-9a-f-]{36}$/i.test(sessionId)) {
     return res.status(400).json({ message: 'A valid event type and anonymous session identifier are required' });
   }
   await PortfolioJourneyEvent.create({
     ownerId: profile.userId,
+    ...(profile.workspaceId ? { workspaceId: profile.workspaceId } : {}),
     sessionHash: hashSession(profile.userId, sessionId),
     eventType,
     target: String(target).trim().slice(0, 100),
@@ -39,7 +41,7 @@ async function recordJourneyEvent(req, res) {
 }
 
 async function journey(req, res) {
-  const events = await PortfolioJourneyEvent.find({ ownerId: req.user.id })
+  const events = await PortfolioJourneyEvent.find(workspaceOwnerFilter(req.user, 'ownerId'))
     .sort({ occurredAt: -1 })
     .limit(500)
     .select('sessionHash eventType target occurredAt')
@@ -74,8 +76,8 @@ async function journey(req, res) {
 
 async function health(req, res) {
   const [profile, items] = await Promise.all([
-    StudentProfile.findOne({ userId: req.user.id }).select('headline about slug').lean(),
-    PortfolioItem.find({ userId: req.user.id, isPublic: true }).select('type payload').lean(),
+    StudentProfile.findOne(workspaceOwnerFilter(req.user)).select('headline about slug').lean(),
+    PortfolioItem.find({ ...workspaceOwnerFilter(req.user), isPublic: true }).select('type payload').lean(),
   ]);
   if (!profile) return res.status(404).json({ message: 'Student profile not found' });
   const issues = [];
@@ -110,10 +112,10 @@ async function preview(req, res) {
     return res.status(400).json({ message: 'Language must be en, te, or hi' });
   }
   const [profile, user, items, resume, config] = await Promise.all([
-    StudentProfile.findOne({ userId: req.user.id }).lean(),
+    StudentProfile.findOne(workspaceOwnerFilter(req.user)).lean(),
     User.findById(req.user.id).select('name').lean(),
-    PortfolioItem.find({ userId: req.user.id, isPublic: true }).sort({ createdAt: -1 }).lean(),
-    Resume.findOne({ userId: req.user.id, isPublic: true }).select('originalName size').lean(),
+    PortfolioItem.find({ ...workspaceOwnerFilter(req.user), isPublic: true }).sort({ createdAt: -1 }).lean(),
+    Resume.findOne({ ...workspaceOwnerFilter(req.user), isPublic: true }).select('originalName size').lean(),
     PlatformConfig.findOne({ key: 'platform' }).select('sections').lean(),
   ]);
   if (!profile || !user) return res.status(404).json({ message: 'Student profile not found' });
@@ -160,6 +162,7 @@ async function checkUptime(req, res) {
   const status = dbState === 'connected' ? 'up' : 'degraded';
   const check = await PortfolioUptimeCheck.create({
     ownerId: req.user.id,
+    ...(req.user.workspaceId ? { workspaceId: req.user.workspaceId } : {}),
     status,
     database: dbState,
     responseTimeMs,
@@ -168,7 +171,7 @@ async function checkUptime(req, res) {
 }
 
 async function uptimeHistory(req, res) {
-  const checks = await PortfolioUptimeCheck.find({ ownerId: req.user.id })
+  const checks = await PortfolioUptimeCheck.find(workspaceOwnerFilter(req.user, 'ownerId'))
     .sort({ checkedAt: -1 })
     .limit(100)
     .select('status database responseTimeMs checkedAt')

@@ -2,6 +2,8 @@ const crypto = require('crypto');
 const nodemailer = require('nodemailer');
 const PasswordResetToken = require('../models/PasswordResetToken');
 const User = require('../models/User');
+const { recordAuthEvent } = require('../services/authTelemetryService');
+const { revokeUserSessions } = require('../services/authSessionService');
 
 function emailConfiguration() {
   const { SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASSWORD, MAIL_FROM, CLIENT_URL } = process.env;
@@ -31,6 +33,7 @@ async function requestReset(req, res) {
   };
   const user = await User.findOne({ email: req.body.email.toLowerCase(), isActive: true });
   if (!user) return res.status(202).json(genericResponse);
+  await recordAuthEvent({ req, user, eventType: 'password_reset_requested', succeeded: true });
 
   const rawToken = crypto.randomBytes(32).toString('base64url');
   const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
@@ -73,6 +76,8 @@ async function resetPassword(req, res) {
   user.password = req.body.password;
   user.authVersion += 1;
   await user.save();
+  await revokeUserSessions(user);
+  await recordAuthEvent({ req, user, eventType: 'password_reset', succeeded: true });
   await PasswordResetToken.updateMany(
     { userId: user.id, usedAt: null },
     { $set: { usedAt: now } },

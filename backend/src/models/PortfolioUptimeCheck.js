@@ -2,6 +2,7 @@ const mongoose = require('mongoose');
 
 const portfolioUptimeCheckSchema = new mongoose.Schema({
   ownerId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+  workspaceId: { type: mongoose.Schema.Types.ObjectId, ref: 'Workspace', default: null, index: true },
   status: { type: String, enum: ['up', 'degraded', 'down'], required: true },
   database: { type: String, enum: ['connected', 'disconnected'], required: true },
   responseTimeMs: { type: Number, min: 0, required: true },

@@ -9,7 +9,9 @@
     "start": "node src/server.js",
     "test": "jest --runInBand",
     "seed:admin": "node scripts/createAdmin.js",
-    "seed:owner": "node scripts/createOwner.js"
+    "seed:owner": "node scripts/createOwner.js",
+    "migrate:owner-role": "node scripts/migrateOwnerRole.js",
+    "migrate:public-ids": "node scripts/migratePublicIds.js"
   },
   "engines": {
     "node": ">=20"

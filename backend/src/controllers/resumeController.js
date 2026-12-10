@@ -6,6 +6,7 @@ const StudentProfile = require('../models/StudentProfile');
 const PlatformConfig = require('../models/PlatformConfig');
 const User = require('../models/User');
 const { moveToDraftAfterChange } = require('../services/portfolioReviewService');
+const { workspaceFields, workspaceOwnerFilter } = require('../utils/workspace');
 
 const defaultResumeDirectory = path.resolve(__dirname, '../../uploads/resumes');
 const maxBytes = 5 * 1024 * 1024;
@@ -20,7 +21,7 @@ function storedPath(storedName) {
 }
 
 async function getMine(req, res) {
-  const resume = await Resume.findOne({ userId: req.user.id })
+  const resume = await Resume.findOne(workspaceOwnerFilter(req.user))
     .select('originalName size isPublic downloadCount createdAt updatedAt')
     .lean();
   return res.json({ resume });
@@ -43,10 +44,10 @@ async function upload(req, res) {
   let previous;
   let updated;
   try {
-    await moveToDraftAfterChange(req.user.id, 'Your resume was changed.');
-    previous = await Resume.findOne({ userId: req.user.id }).lean();
+    await moveToDraftAfterChange(req.user.id, 'Your resume was changed.', req.user.workspaceId);
+    previous = await Resume.findOne(workspaceOwnerFilter(req.user)).lean();
     updated = await Resume.findOneAndUpdate(
-      { userId: req.user.id },
+      workspaceOwnerFilter(req.user),
       {
         $set: {
           storedName,
@@ -54,6 +55,7 @@ async function upload(req, res) {
           size: req.file.size,
           isPublic: req.body.isPublic === 'true',
         },
+        $setOnInsert: { ...workspaceOwnerFilter(req.user), ...workspaceFields(req.user) },
       },
       { new: true, upsert: true, runValidators: true, setDefaultsOnInsert: true },
     );
@@ -80,16 +82,16 @@ async function upload(req, res) {
 }
 
 async function setVisibility(req, res) {
-  const exists = await Resume.exists({ userId: req.user.id });
+  const exists = await Resume.exists(workspaceOwnerFilter(req.user));
   if (!exists) return res.status(404).json({ message: 'Upload a resume before changing its visibility' });
   const profile = req.body.isPublic
-    ? await StudentProfile.findOne({ userId: req.user.id })
+    ? await StudentProfile.findOne(workspaceOwnerFilter(req.user))
     : null;
   if (profile?.approvalStatus === 'approved' && profile.isPublished) {
-    await moveToDraftAfterChange(req.user.id, 'Your resume visibility was changed.');
+    await moveToDraftAfterChange(req.user.id, 'Your resume visibility was changed.', req.user.workspaceId);
   }
   const resume = await Resume.findOneAndUpdate(
-    { userId: req.user.id },
+    workspaceOwnerFilter(req.user),
     { $set: { isPublic: req.body.isPublic } },
     { new: true, runValidators: true },
   ).select('originalName size isPublic updatedAt');
@@ -98,7 +100,7 @@ async function setVisibility(req, res) {
 }
 
 async function downloadMine(req, res, next) {
-  const resume = await Resume.findOne({ userId: req.user.id }).lean();
+  const resume = await Resume.findOne(workspaceOwnerFilter(req.user)).lean();
   if (!resume) return res.status(404).json({ message: 'Resume not found' });
   return res.download(storedPath(resume.storedName), resume.originalName, async (error) => {
     if (error) return next(error);
@@ -126,7 +128,7 @@ async function downloadPublic(req, res, next) {
   }
   const owner = await User.findById(profile.userId).select('isActive').lean();
   if (!owner?.isActive) return res.status(404).json({ message: 'Public resume not found' });
-  const resume = await Resume.findOne({ userId: profile.userId, isPublic: true }).lean();
+  const resume = await Resume.findOne({ userId: profile.userId, ...(profile.workspaceId ? { workspaceId: profile.workspaceId } : {}), isPublic: true }).lean();
   if (!resume) return res.status(404).json({ message: 'Public resume not found' });
   return res.download(storedPath(resume.storedName), resume.originalName, async (error) => {
     if (error) return next(error);
@@ -139,9 +141,9 @@ async function downloadPublic(req, res, next) {
 }
 
 async function remove(req, res) {
-  const resume = await Resume.findOne({ userId: req.user.id });
+  const resume = await Resume.findOne(workspaceOwnerFilter(req.user));
   if (!resume) return res.status(404).json({ message: 'Resume not found' });
-  await moveToDraftAfterChange(req.user.id, 'Your resume was removed.');
+  await moveToDraftAfterChange(req.user.id, 'Your resume was removed.', req.user.workspaceId);
   await resume.deleteOne();
   await fs.unlink(storedPath(resume.storedName)).catch((error) => {
     if (error.code !== 'ENOENT') console.error('Unable to remove deleted resume file', error);

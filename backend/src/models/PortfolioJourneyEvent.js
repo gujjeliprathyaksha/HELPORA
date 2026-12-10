@@ -2,6 +2,7 @@ const mongoose = require('mongoose');
 
 const portfolioJourneyEventSchema = new mongoose.Schema({
   ownerId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+  workspaceId: { type: mongoose.Schema.Types.ObjectId, ref: 'Workspace', default: null, index: true },
   sessionHash: { type: String, required: true, maxlength: 64 },
   eventType: { type: String, enum: ['page', 'section', 'project', 'resume'], required: true },
   target: { type: String, default: '', maxlength: 100 },

@@ -1,0 +1,5 @@
+.ai-writer{display:grid;justify-items:start;gap:8px;margin-top:8px}
+.ai-writer__draft{display:grid;width:100%;gap:8px;padding:12px;border:1px solid var(--line);border-radius:12px;background:var(--surface-2)}
+.ai-writer__field{display:grid;gap:6px;color:var(--muted);font-size:11px;font-weight:700}
+.ai-writer__draft textarea{width:100%;padding:10px;border:1px solid var(--line);border-radius:9px;background:var(--surface);color:var(--ink);font:inherit;font-size:12px;line-height:1.55}
+.ai-writer__draft small{color:var(--muted);font-size:10px}

@@ -8,7 +8,7 @@ const app = express();
 app.disable('x-powered-by');
 app.use(helmet());
 const origins = new Set([
-  process.env.CLIENT_URL || 'http://127.0.0.1:5173',
+  process.env.FRONTEND_BASE_URL || process.env.CLIENT_URL || 'http://127.0.0.1:5173',
   'http://127.0.0.1:5173',
   'http://localhost:5173',
 ]);

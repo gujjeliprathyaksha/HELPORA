@@ -1,7 +1,24 @@
-export const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000/api'
+export const API_URL = import.meta.env.VITE_API_URL
+  || (import.meta.env.DEV ? '/api' : 'http://localhost:5000/api')
+const TOKEN_KEY = 'helpora_token'
+
+export function getAuthToken() {
+  return localStorage.getItem(TOKEN_KEY) || sessionStorage.getItem(TOKEN_KEY)
+}
+
+export function storeAuthToken(token, rememberMe) {
+  clearAuthToken()
+  const storage = rememberMe ? localStorage : sessionStorage
+  storage.setItem(TOKEN_KEY, token)
+}
+
+export function clearAuthToken() {
+  localStorage.removeItem(TOKEN_KEY)
+  sessionStorage.removeItem(TOKEN_KEY)
+}
 
 export async function api(path, options = {}) {
-  const token = localStorage.getItem('helpora_token')
+  const token = getAuthToken()
   let response
   try {
     response = await fetch(`${API_URL}${path}`, {
@@ -14,14 +31,14 @@ export async function api(path, options = {}) {
     })
   } catch (error) {
     if (error instanceof TypeError) {
-      throw new Error(`Cannot connect to Helpora API at ${API_URL}. Check the backend server and browser network settings.`)
+      throw new Error(`Cannot connect to Students Portfolio API at ${API_URL}. Check the backend server and browser network settings.`)
     }
     throw error
   }
   const payload = await response.json().catch(() => ({}))
   if (!response.ok) {
     if (response.status === 401 && token) {
-      localStorage.removeItem('helpora_token')
+      clearAuthToken()
       window.dispatchEvent(new Event('helpora:unauthorized'))
     }
     throw new Error(payload.message || `Request failed (${response.status})`)
@@ -32,11 +49,15 @@ export async function api(path, options = {}) {
 export const jsonBody = (data) => JSON.stringify(data)
 
 export async function downloadApiFile(path, suggestedName) {
-  const token = localStorage.getItem('helpora_token')
+  const token = getAuthToken()
   const response = await fetch(`${API_URL}${path}`, {
     headers: token ? { Authorization: `Bearer ${token}` } : {},
   })
   if (!response.ok) {
+    if (response.status === 401 && token) {
+      clearAuthToken()
+      window.dispatchEvent(new Event('helpora:unauthorized'))
+    }
     const payload = await response.json().catch(() => ({}))
     throw new Error(payload.message || `Request failed (${response.status})`)
   }

@@ -3,6 +3,7 @@ const fs = require('fs/promises');
 const path = require('path');
 const StudentProfile = require('../models/StudentProfile');
 const { moveToDraftAfterChange } = require('../services/portfolioReviewService');
+const { workspaceOwnerFilter } = require('../utils/workspace');
 
 const defaultDirectory = path.resolve(__dirname, '../../uploads/profile-images');
 const imageFormats = [
@@ -26,7 +27,7 @@ async function upload(req, res) {
   if (!format || req.file.mimetype !== format.mimeType) {
     return res.status(400).json({ message: 'The image content does not match a supported PNG, JPEG, or WebP format' });
   }
-  const profile = await StudentProfile.findOne({ userId: req.user.id });
+  const profile = await StudentProfile.findOne(workspaceOwnerFilter(req.user));
   if (!profile) return res.status(404).json({ message: 'Student profile not found' });
 
   const filename = `${crypto.randomUUID()}.${format.extension}`;
@@ -36,9 +37,9 @@ async function upload(req, res) {
   const previousFilename = getOwnedFilename(profile.brandKit?.profileImageUrl);
   let updatedProfile;
   try {
-    await moveToDraftAfterChange(req.user.id, 'Your profile image was changed.');
+    await moveToDraftAfterChange(req.user.id, 'Your profile image was changed.', req.user.workspaceId);
     updatedProfile = await StudentProfile.findOneAndUpdate(
-      { userId: req.user.id },
+      workspaceOwnerFilter(req.user),
       { $set: { 'brandKit.profileImageUrl': `/api/media/profile/${filename}` } },
       { new: true, runValidators: true },
     );

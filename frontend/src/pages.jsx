@@ -1,8 +1,11 @@
-import { useEffect, useMemo, useState } from 'react'
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { API_URL, api, downloadApiFile, jsonBody } from './api.js'
 import { useAuth } from './auth.jsx'
-import { Loading, Notice, SectionEmblem, SectionTitle } from './components.jsx'
+import { AppLogo, Loading, Notice, SectionEmblem, SectionTitle } from './components.jsx'
+import PublicLandingPage from './PublicLandingPage.jsx'
+import PortfolioQRCode from './PortfolioQRCode.jsx'
+import ResumeBuilder from './ResumeBuilder.jsx'
 import Prism from 'prismjs'
 import 'prismjs/components/prism-jsx'
 import 'prismjs/components/prism-json'
@@ -44,34 +47,8 @@ const itemFields = {
   'code-example': [['title', 'Example title', 'text', true], ['language', 'Language', 'language', true], ['description', 'Description', 'textarea'], ['code', 'Code', 'textarea', true], ['category', 'Category', 'text'], ['tags', 'Tags (comma separated)', 'list']],
   'interview-question': [['question', 'Question', 'textarea', true], ['answer', 'Answer', 'textarea', true], ['explanation', 'Explanation', 'textarea'], ['category', 'Technology', 'text', true], ['difficulty', 'Difficulty', 'difficulty', true], ['challenge', 'Practice challenge', 'textarea'], ['tags', 'Tags (comma separated)', 'list']],
 }
-const submitForReview = async () => {
-  setSubmitting(true)
-  setNotice('')
-  setError('')
-  try {
-    await api('/profile/submit', { method: 'POST' })
-    const result = await api('/profile')
-    setProfile(result.profile)
-    setNotice('Your portfolio was submitted for administrator review.')
-  } catch (requestError) {
-    setError(requestError.message)
-  } finally {
-    setSubmitting(false)
-  }
-}
-
 function Card({ children, className = '', id, ...props }) {
   return <section id={id} className={`card ${className}`} {...props}>{children}</section>
-}
-
-function TechnologyIcon({ name }) {
-  const technology = String(name || '').toLowerCase()
-  if (technology.includes('react')) return <svg viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="3" /><ellipse cx="24" cy="24" rx="19" ry="7.5" /><ellipse cx="24" cy="24" rx="19" ry="7.5" transform="rotate(60 24 24)" /><ellipse cx="24" cy="24" rx="19" ry="7.5" transform="rotate(120 24 24)" /></svg>
-  if (technology.includes('mongo')) return <svg viewBox="0 0 48 48" aria-hidden="true"><path d="M24 5c-8 9-12 17-9 25 2 6 6 10 9 13 3-3 7-7 9-13 3-8-1-16-9-25Z" /><path d="M24 13v27" /></svg>
-  if (technology.includes('javascript') || technology === 'js') return <svg viewBox="0 0 48 48" aria-hidden="true"><path d="M7 7h34v34H7z" /><text x="12" y="33">JS</text></svg>
-  if (technology.includes('node')) return <svg viewBox="0 0 48 48" aria-hidden="true"><path d="m24 4 18 10v20L24 44 6 34V14L24 4Z" /><text x="16" y="30">N</text></svg>
-  if (technology.includes('express')) return <svg viewBox="0 0 48 48" aria-hidden="true"><path d="M7 24h34M14 15 5 24l9 9M34 15l9 9-9 9" /></svg>
-  return <span aria-hidden="true">{String(name || '?').trim().slice(0, 2).toUpperCase()}</span>
 }
 
 function SocialIcon({ platform = '' }) {
@@ -83,7 +60,253 @@ function SocialIcon({ platform = '' }) {
   return <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M8 16 16 8M9 8h7v7" /></svg>
 }
 
+export function StudentHomeDashboard({ user }) {
+  const [profile, setProfile] = useState(null)
+  const [overview, setOverview] = useState(null)
+  const [projects, setProjects] = useState([])
+  const [certificates, setCertificates] = useState([])
+  const [skills, setSkills] = useState([])
+  const [achievements, setAchievements] = useState([])
+  const [learning, setLearning] = useState([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    let active = true
+    Promise.all([
+      api('/profile'),
+      api('/dashboard/overview'),
+      api('/items/project'),
+      api('/items/certification'),
+      api('/items/skill'),
+      api('/items/achievement'),
+      api('/items/learning'),
+    ]).then(([profileResult, overviewResult, projectResult, certificateResult, skillResult, achievementResult, learningResult]) => {
+      if (!active) return
+      setProfile(profileResult.profile)
+      setOverview(overviewResult)
+      setProjects(projectResult.items || [])
+      setCertificates(certificateResult.items || [])
+      setSkills(skillResult.items || [])
+      setAchievements(achievementResult.items || [])
+      setLearning(learningResult.items || [])
+    }).catch((requestError) => {
+      if (active) setError(requestError.message)
+    }).finally(() => {
+      if (active) setLoading(false)
+    })
+    return () => { active = false }
+  }, [])
+
+  if (loading) return <main className="student-home"><Loading /></main>
+  if (error) return <main className="student-home"><Notice error>{error}</Notice></main>
+
+  const completionFields = [
+    profile?.headline,
+    profile?.about,
+    profile?.college,
+    profile?.department,
+    profile?.phone,
+    profile?.gender,
+    profile?.dateOfBirth,
+    profile?.rollNumber,
+  ]
+  const completion = Number.isFinite(profile?.profileCompletion)
+    ? profile.profileCompletion
+    : Math.round(completionFields.filter(Boolean).length / completionFields.length * 100)
+  const published = profile?.isPublished && profile?.approvalStatus === 'approved'
+  const profileImage = profile?.brandKit?.profileImageUrl
+    ? resolveAssetUrl(profile.brandKit.profileImageUrl)
+    : ''
+  const stats = [
+    ['Total Projects', projects.length, 'projects'],
+    ['Certificates', certificates.length, 'certifications'],
+    ['Skills', skills.length, 'skills'],
+    ['Achievements', achievements.length, 'achievements'],
+  ]
+  const quickActions = [
+    ['Add Project', 'projects', '/dashboard/project'],
+    ['Build Resume', 'resume', '/dashboard/resume'],
+    ['Upload Certificate', 'certifications', '/dashboard/certification'],
+    ['Skill Assessment', 'skills', '/dashboard/assessments'],
+  ]
+
+  return (
+    <main className="student-home" id="home-top">
+      <section className="student-welcome">
+        <div className="student-welcome__identity">
+          <div className="student-avatar" aria-label={`${user.name} profile image`}>
+            {profileImage
+              ? <img src={profileImage} alt={`${user.name} profile`} />
+              : <span>{user.name?.trim()?.split(/\s+/).map((part) => part[0]).slice(0, 2).join('').toUpperCase() || 'SP'}</span>}
+          </div>
+          <div>
+            <p className="student-kicker">STUDENT WORKSPACE</p>
+            <h1>Welcome back, {user.name}</h1>
+            <p>{profile?.headline || 'Build your professional story and share your best work.'}</p>
+          </div>
+        </div>
+        <div className="student-welcome__completion">
+          <div className="completion-ring" style={{ '--completion': `${completion * 3.6}deg` }} aria-label={`Profile ${completion}% complete`}>
+            <span>{completion}%</span>
+          </div>
+          <div>
+            <strong>Profile completion</strong>
+            <small>{completion >= 100 ? 'Your profile is complete' : 'Complete your profile details'}</small>
+            <Link to="/dashboard/profile">Update profile <span aria-hidden="true">→</span></Link>
+          </div>
+        </div>
+      </section>
+
+      <section className="student-stat-grid" aria-label="Portfolio overview">
+        {stats.map(([label, value, icon]) => (
+          <Card className="student-stat-card" key={label}>
+            <SectionEmblem name={icon} />
+            <div><span>{label}</span><strong>{value}</strong></div>
+          </Card>
+        ))}
+      </section>
+
+      <div className="student-home-grid">
+        <div className="student-home-main">
+          <Card className="student-section-card">
+            <div className="student-section-heading">
+              <div><p className="student-kicker">CREATE</p><h2>Quick Actions</h2></div>
+            </div>
+            <div className="student-quick-grid">
+              {quickActions.map(([label, icon, to]) => (
+                <Link className="student-quick-action" to={to} key={label}>
+                  <SectionEmblem name={icon} /><span>{label}</span><b aria-hidden="true">→</b>
+                </Link>
+              ))}
+              <a className="student-quick-action" href="#student-public-qr">
+                <SectionEmblem name="quick" /><span>Generate QR Code</span><b aria-hidden="true">→</b>
+              </a>
+              <Link className="student-quick-action" to={published ? `/portfolio/${profile.publicId || profile.slug}` : '/dashboard/profile'}>
+                <SectionEmblem name="overview" /><span>View Public Portfolio</span><b aria-hidden="true">→</b>
+              </Link>
+            </div>
+          </Card>
+
+          <Card className="student-section-card student-projects-card">
+            <div className="student-section-heading">
+              <div><p className="student-kicker">WORK</p><h2>Recent Projects</h2></div>
+              <Link className="student-text-link" to="/dashboard/project">View all <span aria-hidden="true">→</span></Link>
+            </div>
+            {projects.length ? (
+              <div className="student-project-grid">
+                {projects.slice(0, 3).map((project, index) => {
+                  const image = project.featuredImage || project.screenshots?.[0] || project.payload?.featuredImage
+                  const technologies = project.technologies || project.payload?.technologies || []
+                  return (
+                    <article className="student-project-card" key={project.id || index}>
+                      <Link className="student-project-card__image" to="/dashboard/project" aria-label={`Open ${project.title}`}>
+                        {image
+                          ? <img src={resolveAssetUrl(image)} alt={`${project.title} preview`} loading="lazy" />
+                          : <div className="student-project-placeholder"><span>&lt;/&gt;</span></div>}
+                        <span className={`student-project-status ${project.isPublic === false ? 'draft' : ''}`}>{project.isPublic === false ? 'Draft' : 'Published'}</span>
+                      </Link>
+                      <div className="student-project-card__body">
+                        <h3>{project.title}</h3>
+                        <p>{project.description || 'No description added yet.'}</p>
+                        {technologies.length ? <div className="student-tech-tags">{technologies.slice(0, 4).map((technology) => <span key={technology}>{technology}</span>)}</div> : null}
+                      </div>
+                    </article>
+                  )
+                })}
+              </div>
+            ) : (
+              <div className="student-empty-state">
+                <SectionEmblem name="projects" />
+                <div><strong>No projects yet</strong><p>Add a project to showcase your work and skills.</p></div>
+                <Link className="button button-outline small" to="/dashboard/project">Add Project</Link>
+              </div>
+            )}
+          </Card>
+
+          <Card className="student-section-card">
+            <div className="student-section-heading">
+              <div><p className="student-kicker">GROWTH</p><h2>Learning Progress</h2></div>
+              <Link className="student-text-link" to="/dashboard/learning">Manage <span aria-hidden="true">→</span></Link>
+            </div>
+            {learning.length ? (
+              <div className="student-progress-list">
+                {learning.slice(0, 5).map((item, index) => (
+                  <div className="student-progress-row" key={item.id || index}>
+                    <div><strong>{item.title || item.skill || 'Learning goal'}</strong><span>{item.skill || item.milestone || 'In progress'}</span></div>
+                    <div className="student-progress-track" aria-label={`${item.progress || 0}% complete`}><span style={{ width: `${Math.min(100, Number(item.progress) || 0)}%` }} /></div>
+                    <strong>{Number(item.progress) || 0}%</strong>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="student-empty-state compact">
+                <SectionEmblem name="learning" />
+                <div><strong>No learning goals yet</strong><p>Set milestones and track your progress.</p></div>
+                <Link className="button button-outline small" to="/dashboard/learning">Add goal</Link>
+              </div>
+            )}
+          </Card>
+        </div>
+
+        <aside className="student-home-aside">
+          <Card className="student-section-card">
+            <div className="student-section-heading">
+              <div><p className="student-kicker">EXPERTISE</p><h2>Skills</h2></div>
+              <Link className="student-text-link" to="/dashboard/skill">Manage</Link>
+            </div>
+            {skills.length ? (
+              <div className="student-skills-list">
+                {skills.slice(0, 6).map((skill, index) => (
+                  <div className="student-skill-row" key={skill.id || index}>
+                    <div><strong>{skill.name}</strong><span>{skill.category || 'Skill'}</span></div>
+                    <div className="student-progress-track" aria-label={`${Number(skill.level) || 0}% proficiency`}><span style={{ width: `${Math.min(100, Number(skill.level) || 0)}%` }} /></div>
+                    <strong>{Number(skill.level) || 0}%</strong>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="student-empty-state compact">
+                <SectionEmblem name="skills" />
+                <div><strong>No skills added</strong><p>Add skills to improve your portfolio.</p></div>
+              </div>
+            )}
+          </Card>
+
+          {overview?.recentActivities?.length ? (
+            <Card className="student-section-card">
+              <div className="student-section-heading"><div><p className="student-kicker">ACTIVITY</p><h2>Recent Updates</h2></div></div>
+              <div className="student-update-list">
+                {overview.recentActivities.slice(0, 4).map((activity) => (
+                  <div className="student-update" key={activity._id}><span /><div><strong>{activity.title}</strong><p>{activity.message}</p></div></div>
+                ))}
+              </div>
+            </Card>
+          ) : null}
+        </aside>
+      </div>
+      <footer className="student-home-footer">
+        <div><strong>Students Portfolio</strong><span>Your work. Your growth. Your future.</span></div>
+        <nav aria-label="Student footer navigation">
+          <Link to="/dashboard/profile">Profile</Link>
+          <Link to="/discover">Discover</Link>
+          <Link to="/dashboard/notifications">Notifications</Link>
+        </nav>
+        <span>© {new Date().getFullYear()} Students Portfolio</span>
+      </footer>
+    </main>
+  )
+}
+
 export function HomePage() {
+  const { user, loading } = useAuth()
+  if (loading) return <Loading />
+  if (user?.role === 'student') return <StudentHomeDashboard user={user} />
+  if (user?.role === 'admin') return <LegacyHomePage />
+  return <PublicLandingPage />
+}
+
+function LegacyHomePage() {
   const { user } = useAuth()
   const [announcement, setAnnouncement] = useState('')
   const [configError, setConfigError] = useState('')
@@ -123,25 +346,12 @@ export function HomePage() {
     return () => { active = false }
   }, [featuredProfile?.slug])
   const portfolio = spotlight || featuredProfile
-  const skills = spotlight
-    ? spotlight.items.filter((item) => item.type === 'skill')
-    : (featuredProfile?.skills || []).map((name) => ({ id: name, name }))
   const projects = spotlight
     ? spotlight.items.filter((item) => item.type === 'project')
     : featuredProfile?.projects || []
   const socialLinks = spotlight?.items.filter((item) => item.type === 'social-link' && item.url) || []
-  const portfolioStats = spotlight
-    ? [
-      ['Skills', spotlight.items.filter((item) => item.type === 'skill').length],
-      ['Projects', projects.length],
-      ['Experience', spotlight.items.filter((item) => item.type === 'experience').length],
-    ].filter(([, count]) => count > 0)
-    : [
-      ['Skills', skills.length],
-      ['Projects', projects.length],
-    ].filter(([, count]) => count > 0)
   const isLoading = discoveryLoading || spotlightLoading
-  const dashboardPath = ['owner', 'admin'].includes(user?.role) ? '/admin' : '/dashboard'
+  const dashboardPath = user?.role === 'admin' ? '/admin' : '/dashboard'
   const profileLink = portfolio?.slug ? `/portfolio/${encodeURIComponent(portfolio.slug)}` : ''
   return (
     <main className="home-showcase">
@@ -176,17 +386,6 @@ export function HomePage() {
         </div>
       </section>
       <div className="home-showcase-content">
-        <section className="home-about-expertise" aria-label="About and expertise">
-          <article className="home-about" id="home-about">
-            <p className="home-section-kicker">ABOUT ME</p><h2>About Me</h2>
-            {isLoading ? <div className="home-section-skeleton" aria-label="Loading portfolio details" /> : <p>{spotlight?.about || portfolio?.headline || 'A place to bring learning, skills, and real projects together. Public portfolio details will appear here after a student publishes their profile.'}</p>}
-            {portfolioStats.length ? <div className="home-stats">{portfolioStats.map(([label, count]) => <div key={label}><strong>{count}</strong><span>{label}</span></div>)}</div> : null}
-          </article>
-          <section className="home-expertise" id="home-skills" aria-labelledby="home-expertise-title">
-            <p className="home-section-kicker">WHAT I WORK WITH</p><h2 id="home-expertise-title">My Expertise</h2>
-            {isLoading ? <div className="home-skill-grid" aria-busy="true" aria-label="Loading public skills">{[0, 1, 2, 3, 4, 5].map((item) => <div className="home-skill-skeleton" key={item} />)}</div> : skills.length ? <div className="home-skill-grid">{skills.slice(0, 6).map((skill) => <article className="home-skill-card" key={skill.id || skill.name}><TechnologyIcon name={skill.name} /><strong>{skill.name}</strong>{skill.level != null ? <span>{skill.level}%</span> : skill.category ? <span>{skill.category}</span> : null}</article>)}</div> : <div className="home-empty-small">{discoveryError ? <Notice error>{discoveryError}</Notice> : <p>{portfolio ? 'No public skills are listed in this portfolio yet.' : 'No approved public skills to display yet.'}</p>}</div>}
-          </section>
-        </section>
         <section className="home-projects" id="home-projects" aria-labelledby="home-projects-title">
           <div className="home-section-heading"><div><p className="home-section-kicker">SELECTED WORK</p><h2 id="home-projects-title">My Projects</h2></div>{projects.length ? <Link to={`${profileLink}#section-projects`} className="home-view-all">View All Projects <span aria-hidden="true">→</span></Link> : <Link to="/discover" className="home-view-all">Explore Portfolios <span aria-hidden="true">→</span></Link>}</div>
           {isLoading ? <div className="home-project-grid" aria-busy="true" aria-label="Loading public projects">{[0, 1, 2].map((item) => <div className="home-project-skeleton" key={item} />)}</div> : projects.length ? <div className="home-project-grid">{projects.slice(0, 3).map((project, index) => {
@@ -198,33 +397,32 @@ export function HomePage() {
             </Link>
           })}</div> : <div className="home-project-empty">{discoveryError ? <Notice error>{discoveryError}</Notice> : <p>{portfolio ? 'No public projects are listed in this portfolio yet.' : 'Approved and published projects will appear here.'}</p>}<Link to="/discover" className="home-empty-link">Explore student portfolios ↗</Link></div>}
         </section>
-        <section className="home-features" aria-label="Portfolio platform features">
-          <div><span>01</span><h3>One home for your work</h3><p>Bring education, skills, projects, and experience together.</p></div>
-          <div><span>02</span><h3>Share what matters</h3><p>Publish only the portfolio sections you choose.</p></div>
-          <div><span>03</span><h3>Get discovered</h3><p>Help recruiters and collaborators find your work.</p></div>
-        </section>
       </div>
       <footer className="home-footer" id="home-contact">
         <div className="home-footer-inner">
           <div className="home-footer-contact">{portfolio?.name ? <strong>{portfolio.name}</strong> : null}{spotlight?.email ? <a href={`mailto:${spotlight.email}`}>{spotlight.email}</a> : null}{spotlight?.phone ? <a href={`tel:${spotlight.phone}`}>{spotlight.phone}</a> : null}{spotlight?.location ? <span>{spotlight.location}</span> : null}</div>
           {socialLinks.length ? <nav className="home-footer-social" aria-label="Public social profiles">{socialLinks.map((item) => <a href={item.url} key={item.id} target="_blank" rel="noreferrer" aria-label={item.label || item.platform}><SocialIcon platform={item.platform} /></a>)}</nav> : null}
-          <div className="home-footer-bottom"><span>© {new Date().getFullYear()}</span><Link to="/discover">Discover portfolios</Link></div>
+          <div className="home-footer-bottom"><span>© {new Date().getFullYear()} Students Portfolio</span><Link to="/discover">Discover portfolios</Link></div>
         </div>
       </footer>
     </main>
   )
 }
 
-export function AuthPage({ mode }) {
+export function AuthPage({ mode, loginRole = 'student' }) {
   const isRegister = mode === 'register'
-  const { authenticate } = useAuth()
+  const loginRoleLabel = loginRole === 'admin' ? 'Admin' : 'Student'
+  const { authenticate, logout } = useAuth()
+  const location = useLocation()
   const navigate = useNavigate()
   const [form, setForm] = useState({ name: '', email: '', password: '' })
   const [confirmPassword, setConfirmPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
   const [showConfirmPassword, setShowConfirmPassword] = useState(false)
+  const [rememberMe, setRememberMe] = useState(true)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const onboardingCode = location.state?.onboardingCode || sessionStorage.getItem('helpora_onboarding_code') || ''
   const submit = async (event) => {
     event.preventDefault()
     if (isRegister && form.password !== confirmPassword) {
@@ -234,8 +432,15 @@ export function AuthPage({ mode }) {
     setBusy(true)
     setError('')
     try {
-      await authenticate(mode, form)
-      navigate('/dashboard')
+      const result = await authenticate(mode, onboardingCode ? { ...form, onboardingCode } : form, rememberMe)
+      if (!isRegister && result.user.role !== loginRole) {
+        logout()
+        setError(`This account uses the ${result.user.role} login. Select that option and try again.`)
+        return
+      }
+      navigate(isRegister || result.user.role === 'student'
+        ? onboardingCode ? '/join/wizard' : '/dashboard'
+        : '/admin', { replace: true })
     } catch (requestError) {
       setError(requestError.message)
     } finally {
@@ -244,19 +449,291 @@ export function AuthPage({ mode }) {
   }
   return (
     <main className="container auth-layout">
-      <div className="auth-aside"><p className="eyebrow">A BETTER WAY TO SHOW YOUR POTENTIAL</p><h1>Your next opportunity starts with a clearer story.</h1><p className="muted">Keep your achievements in one place. Make your work easy to explore.</p></div>
+      <div className="auth-aside">
+        <Link className="auth-brand" to="/" aria-label="Students Portfolio home"><AppLogo /></Link>
+        <p className="eyebrow">STUDENT PORTFOLIO MANAGEMENT</p>
+        <h1>Your next opportunity starts with a clearer story.</h1>
+        <p className="muted">Keep your achievements in one place. Make your work easy to explore.</p>
+        <div className="auth-aside-proof"><span>One trusted space for your work</span><span>Private by default. Ready to share.</span></div>
+        <div className="auth-illustration" aria-hidden="true">
+          <svg viewBox="0 0 460 210" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <rect x="34" y="24" width="270" height="158" rx="18" fill="#FBF8F1" stroke="#D8D0C2" />
+            <rect x="50" y="40" width="66" height="66" rx="16" fill="#DDF1EF" />
+            <circle cx="83" cy="68" r="13" fill="#0B6D73" />
+            <path d="M62 98c3-13 12-19 21-19s18 6 21 19" fill="#18C9C4" />
+            <rect x="130" y="48" width="122" height="10" rx="5" fill="#17434A" />
+            <rect x="130" y="67" width="88" height="7" rx="3.5" fill="#B5C9C5" />
+            <rect x="130" y="82" width="104" height="7" rx="3.5" fill="#B5C9C5" />
+            <rect x="50" y="122" width="220" height="42" rx="11" fill="#F0EEE6" />
+            <rect x="64" y="136" width="54" height="8" rx="4" fill="#95B9B5" />
+            <rect x="64" y="150" width="106" height="5" rx="2.5" fill="#C5D2CE" />
+            <rect x="292" y="88" width="132" height="90" rx="16" fill="#06464F" />
+            <path d="m316 145 22-21 17 13 27-29" stroke="#43E0D7" strokeWidth="5" strokeLinecap="round" strokeLinejoin="round" />
+            <circle cx="316" cy="145" r="4" fill="#E8FFFF" />
+            <circle cx="338" cy="124" r="4" fill="#E8FFFF" />
+            <circle cx="355" cy="137" r="4" fill="#E8FFFF" />
+            <circle cx="382" cy="108" r="4" fill="#E8FFFF" />
+            <path d="m370 108 12-1-1 12" stroke="#E8FFFF" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
+            <circle cx="392" cy="48" r="20" fill="#E8643A" />
+            <path d="m383 48 6 6 12-13" stroke="white" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        </div>
+      </div>
       <Card className="auth-card">
-        <SectionTitle title={isRegister ? 'Create your account' : 'Welcome back'} description={isRegister ? 'Start building your professional profile.' : 'Log in to continue to your portfolio.'} />
-        <form onSubmit={submit} className="form-stack">
-          {isRegister ? <label>Full name<input required minLength="2" maxLength="120" autoComplete="name" value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} /></label> : null}
-          <label>Email address<input required type="email" autoComplete="email" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} /></label>
-          <label>Password<div className="password-input"><input required type={showPassword ? 'text' : 'password'} minLength={isRegister ? 8 : 1} autoComplete={isRegister ? 'new-password' : 'current-password'} value={form.password} onChange={(event) => setForm({ ...form, password: event.target.value })} /><button type="button" className="password-toggle" aria-label={showPassword ? 'Hide password' : 'Show password'} aria-pressed={showPassword} onClick={() => setShowPassword((visible) => !visible)}>{showPassword ? 'Hide' : 'Show'}</button></div><small>{isRegister ? 'Use at least 8 characters.' : 'Your account credentials are private.'}</small></label>
-          {isRegister ? <label>Re-enter password<div className="password-input"><input required type={showConfirmPassword ? 'text' : 'password'} minLength="8" autoComplete="new-password" value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} /><button type="button" className="password-toggle" aria-label={showConfirmPassword ? 'Hide confirmation password' : 'Show confirmation password'} aria-pressed={showConfirmPassword} onClick={() => setShowConfirmPassword((visible) => !visible)}>{showConfirmPassword ? 'Hide' : 'Show'}</button></div></label> : null}
-          <Notice error>{error}</Notice>
-          <button className="button full" disabled={busy}>{busy ? 'Please wait…' : isRegister ? 'Create account' : 'Log in'}</button>
-        </form>
-        <p className="form-switch">{isRegister ? 'Already have an account?' : 'New here?'} <Link to={isRegister ? '/login' : '/register'}>{isRegister ? 'Log in' : 'Create an account'}</Link></p>
-        {!isRegister ? <p className="form-switch"><Link to="/forgot-password">Forgot your password?</Link></p> : null}
+        {!isRegister
+          ? <nav className="auth-role-switch" aria-label="Choose sign-in type">
+            <Link to="/login" aria-current={loginRole === 'student' ? 'page' : undefined} className={loginRole === 'student' ? 'is-active' : ''}>Student</Link>
+            <Link to="/admin/login" aria-current={loginRole === 'admin' ? 'page' : undefined} className={loginRole === 'admin' ? 'is-active' : ''}>Admin</Link>
+          </nav>
+          : onboardingCode ? <p className="auth-register-label">STUDENT ACCOUNT</p> : null}
+        <SectionTitle
+          eyebrow={isRegister ? 'STUDENT ACCESS' : `${loginRole.toUpperCase()} SIGN IN`}
+          title={isRegister ? onboardingCode ? 'Create your account' : 'Student access is admin-managed' : `Welcome back, ${loginRoleLabel}`}
+          description={isRegister
+            ? onboardingCode ? 'Start building your professional profile.' : 'Student accounts are created by an administrator. Contact them to request access.'
+            : 'Sign in to continue to your workspace.'}
+        />
+        {isRegister && !onboardingCode
+          ? <Link className="button full" to="/login">Go to student login</Link>
+          : <>
+            {location.state?.notice ? <Notice>{location.state.notice}</Notice> : null}
+            <form onSubmit={submit} className="form-stack">
+              {isRegister ? <label>Full name<input required minLength="2" maxLength="120" autoComplete="name" value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} /></label> : null}
+              <label>Email address<input required type="email" autoComplete="email" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} /></label>
+              <label>Password<div className="password-input"><input required type={showPassword ? 'text' : 'password'} minLength={isRegister ? 8 : 1} autoComplete={isRegister ? 'new-password' : 'current-password'} value={form.password} onChange={(event) => setForm({ ...form, password: event.target.value })} /><button type="button" className="password-toggle" aria-label={showPassword ? 'Hide password' : 'Show password'} aria-pressed={showPassword} onClick={() => setShowPassword((visible) => !visible)}>{showPassword ? 'Hide' : 'Show'}</button></div><small>{isRegister ? 'Use at least 8 characters.' : 'Your account credentials are private.'}</small></label>
+              {isRegister ? <label>Confirm password<div className="password-input"><input required type={showConfirmPassword ? 'text' : 'password'} minLength="8" autoComplete="new-password" value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} /><button type="button" className="password-toggle" aria-label={showConfirmPassword ? 'Hide confirmation password' : 'Show confirmation password'} aria-pressed={showConfirmPassword} onClick={() => setShowConfirmPassword((visible) => !visible)}>{showConfirmPassword ? 'Hide' : 'Show'}</button></div></label> : null}
+              {!isRegister ? <div className="auth-login-options"><label className="check auth-remember"><input type="checkbox" checked={rememberMe} onChange={(event) => setRememberMe(event.target.checked)} />Remember me</label><Link to="/forgot-password">Forgot password?</Link></div> : null}
+              <Notice error>{error}</Notice>
+              <button className="button full" disabled={busy}>{busy ? 'Please wait…' : isRegister ? 'Create account' : `Log in as ${loginRoleLabel}`}</button>
+            </form>
+            <p className="form-switch">{isRegister
+              ? <>Already have an account? <Link to="/login" state={onboardingCode ? { onboardingCode } : undefined}>Log in</Link></>
+              : loginRole === 'student'
+                ? onboardingCode
+                  ? <>New here? <Link to="/register" state={{ onboardingCode }}>Create an account with this invitation</Link></>
+                  : <>Need an account? Contact your administrator to request access.</>
+                : <>Student? <Link to="/login">Use student sign in</Link></>}</p>
+          </>}
+      </Card>
+    </main>
+  )
+}
+
+export function JoinPage() {
+  const { code } = useParams()
+  const navigate = useNavigate()
+  const { user, loading } = useAuth()
+  const [onboarding, setOnboarding] = useState(null)
+  const [error, setError] = useState('')
+  useEffect(() => {
+    api(`/onboarding/${encodeURIComponent(code)}`)
+      .then((result) => {
+        sessionStorage.setItem('helpora_onboarding_code', code)
+        setOnboarding(result.onboarding)
+      })
+      .catch((requestError) => setError(requestError.message))
+  }, [code])
+  useEffect(() => {
+    if (!loading && user?.role === 'student' && onboarding) navigate('/join/wizard', { replace: true })
+  }, [loading, user, onboarding, navigate])
+  if (loading) return <main className="container"><Loading /></main>
+  if (error) return <main className="container"><Card><SectionTitle eyebrow="ONBOARDING" title="Unable to join" description={error} /><Link className="button button-outline" to="/discover">Explore portfolios</Link></Card></main>
+  if (!onboarding) return <main className="container"><Loading /></main>
+  return (
+    <main className="container auth-layout">
+      <Card className="auth-card">
+        <SectionTitle eyebrow="STUDENT ONBOARDING" title={onboarding.label} description={onboarding.batchTag ? `Batch / branch: ${onboarding.batchTag}` : 'Complete your student portfolio.'} />
+        <div className="join-options">
+          <button className="button" onClick={() => navigate('/register', { state: { onboardingCode: code } })}>Create student account</button>
+          <button className="button button-outline" onClick={() => navigate('/login', { state: { onboardingCode: code } })}>Log in</button>
+        </div>
+      </Card>
+    </main>
+  )
+}
+
+export function ProfileWizardPage() {
+  const { user } = useAuth()
+  const navigate = useNavigate()
+  const [step, setStep] = useState(0)
+  const [profile, setProfile] = useState(null)
+  const [items, setItems] = useState({})
+  const [draft, setDraft] = useState({
+    phone: '', gender: '', dateOfBirth: '', college: '', degree: '', department: '', rollNumber: '',
+    yearOfStudy: '', cgpa: '', headline: '', about: '', careerObjective: '', languages: '',
+  })
+  const [project, setProject] = useState({ title: '', description: '', technologies: '', repositoryUrl: '', url: '' })
+  const [certification, setCertification] = useState({ name: '', issuer: '', issueDate: '', credentialUrl: '' })
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  useEffect(() => {
+    Promise.all([
+      api('/profile'),
+      api('/items/project'),
+      api('/items/certification'),
+      api('/items/social-link'),
+      api('/items/skill'),
+    ]).then(([profileResult, projects, certifications, links, skills]) => {
+      const saved = profileResult.profile
+      setProfile(saved)
+      setDraft({
+        phone: saved.phone || '', gender: saved.gender || '', dateOfBirth: saved.dateOfBirth ? saved.dateOfBirth.slice(0, 10) : '',
+        college: saved.college || '', degree: saved.degree || '', department: saved.department || '',
+        rollNumber: saved.rollNumber || '', yearOfStudy: saved.yearOfStudy || '',
+        cgpa: saved.cgpa || '', headline: saved.headline || '', about: saved.about || '',
+        careerObjective: saved.careerObjective || '', languages: (saved.languages || []).join(', '),
+      })
+      setItems({ projects: projects.items, certifications: certifications.items, links: links.items, skills: skills.items })
+    }).catch((requestError) => setError(requestError.message))
+  }, [])
+  const update = (key, value) => setDraft((current) => ({ ...current, [key]: value }))
+  const saveDraft = async (advance = true) => {
+    if (!profile) return
+    setBusy(true)
+    setError('')
+    setNotice('')
+    try {
+      const result = await api('/profile', {
+        method: 'PATCH',
+        body: jsonBody({
+          headline: draft.headline,
+          about: draft.about,
+          careerObjective: draft.careerObjective,
+          phone: draft.phone,
+          gender: draft.gender,
+          dateOfBirth: draft.dateOfBirth || null,
+          college: draft.college,
+          degree: draft.degree,
+          department: draft.department,
+          rollNumber: draft.rollNumber,
+          yearOfStudy: draft.yearOfStudy,
+          cgpa: draft.cgpa ? Number(draft.cgpa) : null,
+          languages: draft.languages.split(',').map((value) => value.trim()).filter(Boolean),
+        }),
+      })
+      setProfile(result.profile)
+      setNotice('Draft saved.')
+      if (advance) setStep((current) => Math.min(6, current + 1))
+    } catch (requestError) {
+      setError(requestError.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+  const createProject = async () => {
+    if (!project.title.trim()) return setError('Enter a project title.')
+    setBusy(true)
+    try {
+      await api('/items/project', { method: 'POST', body: jsonBody({ payload: { title: project.title, description: project.description, technologies: project.technologies.split(',').map((value) => value.trim()).filter(Boolean), repositoryUrl: project.repositoryUrl, url: project.url }, isPublic: true }) })
+      setProject({ title: '', description: '', technologies: '', repositoryUrl: '', url: '' })
+      setNotice('Project saved.')
+    } catch (requestError) {
+      setError(requestError.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+  const createCertification = async () => {
+    if (!certification.name.trim()) return setError('Enter a certification name.')
+    setBusy(true)
+    try {
+      await api('/items/certification', { method: 'POST', body: jsonBody({ payload: { name: certification.name, issuer: certification.issuer, issueDate: certification.issueDate || null, credentialUrl: certification.credentialUrl }, isPublic: true }) })
+      setCertification({ name: '', issuer: '', issueDate: '', credentialUrl: '' })
+      setNotice('Certification saved.')
+    } catch (requestError) {
+      setError(requestError.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+  const publish = async () => {
+    setBusy(true)
+    setError('')
+    try {
+      await saveDraft(false)
+      await api('/profile/submit', { method: 'POST' })
+      setNotice('Your portfolio was submitted for administrator review.')
+    } catch (requestError) {
+      setError(requestError.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+  const titles = ['Basic', 'Academic', 'Skills', 'Projects', 'Certifications', 'Links & Resume', 'Preview']
+  const completionValues = [draft.headline, draft.phone, draft.gender, draft.dateOfBirth, draft.college, draft.degree, draft.department, draft.rollNumber, draft.about]
+  const completion = Math.round(completionValues.filter(Boolean).length / completionValues.length * 100)
+  if (!profile) return <main className="container"><Loading /></main>
+  return (
+    <main className="container wizard-page">
+      <Card>
+        <div className="wizard-header"><div><p className="eyebrow">WELCOME, {user?.name}</p><h1>Complete your portfolio</h1></div><strong>{completion}% complete</strong></div>
+        <div className="progress" aria-label={`Profile ${completion}% complete`}><span style={{ width: `${completion}%` }} /></div>
+        <nav className="wizard-steps" aria-label="Profile completion steps">{titles.map((title, index) => <button key={title} type="button" className={index === step ? 'active' : index < step ? 'done' : ''} onClick={() => setStep(index)}>{index + 1}. {title}</button>)}</nav>
+        <div className="wizard-content">
+          {step === 0 ? <div className="form-grid">
+            <label>Full name<input value={user?.name || ''} disabled /></label>
+            <label>Phone<input type="tel" value={draft.phone} onChange={(event) => update('phone', event.target.value)} placeholder="+91 99999 99999" /></label>
+            <label>Gender<select value={draft.gender} onChange={(event) => update('gender', event.target.value)}><option value="">Select</option><option value="female">Female</option><option value="male">Male</option><option value="non-binary">Non-binary</option><option value="prefer-not-to-say">Prefer not to say</option></select></label>
+            <label>Date of birth<input type="date" value={draft.dateOfBirth} onChange={(event) => update('dateOfBirth', event.target.value)} /></label>
+            <label className="span-two">Professional headline<input maxLength="180" value={draft.headline} onChange={(event) => update('headline', event.target.value)} /></label>
+            <label className="span-two">About<textarea rows="4" maxLength="5000" value={draft.about} onChange={(event) => update('about', event.target.value)} /></label>
+            <label className="span-two">Career objective<textarea rows="3" maxLength="3000" value={draft.careerObjective} onChange={(event) => update('careerObjective', event.target.value)} /></label>
+          </div> : null}
+          {step === 1 ? <div className="form-grid">
+            <label>College / university<input value={draft.college} onChange={(event) => update('college', event.target.value)} /></label>
+            <label>Degree<input value={draft.degree} onChange={(event) => update('degree', event.target.value)} /></label>
+            <label>Branch / department<input value={draft.department} onChange={(event) => update('department', event.target.value)} /></label>
+            <label>Roll number<input value={draft.rollNumber} onChange={(event) => update('rollNumber', event.target.value)} /></label>
+            <label>Year of study<input value={draft.yearOfStudy} onChange={(event) => update('yearOfStudy', event.target.value)} /></label>
+            <label>CGPA<input type="number" min="0" max="10" step="0.01" value={draft.cgpa} onChange={(event) => update('cgpa', event.target.value)} /></label>
+          </div> : null}
+          {step === 2 ? <div className="form-stack">
+            <label>Languages known (comma separated)<input value={draft.languages} onChange={(event) => update('languages', event.target.value)} placeholder="English, Telugu, Hindi" /></label>
+            <p className="muted">Technical and soft skills can be managed below. Existing saved skills are pre-filled from your portfolio.</p>
+            <div className="wizard-item-list">{(items.skills || []).map((skill) => <span key={skill.id}>{skill.name}</span>)}</div>
+            <Link className="text-link" to="/dashboard/skill">Add or edit skills ↗</Link>
+          </div> : null}
+          {step === 3 ? <div className="form-stack">
+            <div className="form-grid">
+              <label>Project title<input value={project.title} onChange={(event) => setProject({ ...project, title: event.target.value })} /></label>
+              <label>Tech stack<input value={project.technologies} onChange={(event) => setProject({ ...project, technologies: event.target.value })} placeholder="React, Node.js" /></label>
+              <label className="span-two">Description<textarea rows="3" value={project.description} onChange={(event) => setProject({ ...project, description: event.target.value })} /></label>
+              <label>GitHub link<input type="url" value={project.repositoryUrl} onChange={(event) => setProject({ ...project, repositoryUrl: event.target.value })} /></label>
+              <label>Live link<input type="url" value={project.url} onChange={(event) => setProject({ ...project, url: event.target.value })} /></label>
+            </div>
+            <button type="button" className="button button-outline" disabled={busy} onClick={createProject}>Save project</button>
+            <div className="wizard-item-list">{(items.projects || []).map((item) => <span key={item.id}>{item.title}</span>)}</div>
+          </div> : null}
+          {step === 4 ? <div className="form-stack">
+            <div className="form-grid">
+              <label>Certification name<input value={certification.name} onChange={(event) => setCertification({ ...certification, name: event.target.value })} /></label>
+              <label>Issuer<input value={certification.issuer} onChange={(event) => setCertification({ ...certification, issuer: event.target.value })} /></label>
+              <label>Year<input type="date" value={certification.issueDate} onChange={(event) => setCertification({ ...certification, issueDate: event.target.value })} /></label>
+              <label>Certificate link<input type="url" value={certification.credentialUrl} onChange={(event) => setCertification({ ...certification, credentialUrl: event.target.value })} /></label>
+            </div>
+            <button type="button" className="button button-outline" disabled={busy} onClick={createCertification}>Save certification</button>
+            <div className="wizard-item-list">{(items.certifications || []).map((item) => <span key={item.id}>{item.name}</span>)}</div>
+          </div> : null}
+          {step === 5 ? <div className="form-stack">
+            <p className="muted">Add GitHub, LinkedIn, website, and resume links from the existing profile and resume areas.</p>
+            <Link className="button button-outline" to="/dashboard/profile">Open profile links & photo</Link>
+            <Link className="button button-outline" to="/dashboard/resume">Upload resume PDF</Link>
+          </div> : null}
+          {step === 6 ? <div className="wizard-preview">
+            <h2>{user?.name}</h2><p>{draft.headline || 'Professional student portfolio'}</p>
+            <p><strong>{draft.college || 'College'}</strong>{draft.department ? ` · ${draft.department}` : ''}</p>
+            <p>{draft.about || 'Add an About section in step 1.'}</p>
+            <p className="muted">{completion}% complete · {profile.approvalStatus || 'draft'}</p>
+          </div> : null}
+        </div>
+        <Notice>{notice}</Notice><Notice error>{error}</Notice>
+        <div className="wizard-actions">
+          <button className="button button-outline" type="button" disabled={step === 0 || busy} onClick={() => setStep((current) => current - 1)}>Back</button>
+          {step < 6
+            ? <button className="button" type="button" disabled={busy} onClick={() => saveDraft(true)}>{busy ? 'Saving…' : 'Save & continue'}</button>
+            : <button className="button" type="button" disabled={busy} onClick={publish}>{busy ? 'Publishing…' : 'Submit for review'}</button>}
+        </div>
       </Card>
     </main>
   )
@@ -349,8 +826,8 @@ export function DashboardPage() {
   const stats = [
     ['Total Projects', overview.stats.totalProjects, 'projects'],
     ['Total Skills', overview.stats.totalSkills, 'skills'],
-    ['Total Visitors', overview.stats.totalVisitors, 'overview'],
-    ['Resume Downloads', overview.stats.resumeDownloads, 'resume'],
+    ['Achievements', counts.achievement, 'achievements'],
+    ['Overall Progress', `${completion}%`, 'overview'],
     ['Published Articles', overview.stats.publishedArticles, 'blog'],
     ['Portfolio Status', statusLabel, 'timeline'],
   ]
@@ -371,6 +848,11 @@ export function DashboardPage() {
             <Link className="workspace-nav-link" to="/dashboard/profile"><SectionEmblem name="about" />Profile settings</Link>
             <Link className="workspace-nav-link" to="/dashboard/resume"><SectionEmblem name="resume" />Resume center</Link>
             <Link className="workspace-nav-link" to="/dashboard/notifications"><SectionEmblem name="notifications" />Notifications</Link>
+            <Link className="workspace-nav-link" to="/dashboard/opportunities"><SectionEmblem name="career-preference" />Career opportunities</Link>
+            <Link className="workspace-nav-link" to="/dashboard/leaderboard"><SectionEmblem name="achievements" />Leaderboard</Link>
+            <Link className="workspace-nav-link" to="/dashboard/assessments"><SectionEmblem name="skills" />Assessments</Link>
+            <Link className="workspace-nav-link" to="/dashboard/verification"><SectionEmblem name="certifications" />Verification</Link>
+            <Link className="workspace-nav-link" to="/dashboard/team-projects"><SectionEmblem name="projects" />Team projects</Link>
             <p className="sidebar-label">PORTFOLIO MODULES</p>
             {resourceTypes.map(([type, label]) => <Link className="workspace-nav-link" key={type} to={`/dashboard/${type}`}><SectionEmblem name={moduleIcon(type)} />{label}</Link>)}
           </nav>
@@ -392,7 +874,7 @@ export function DashboardPage() {
             <section className="workspace-primary">
               <div className="workspace-section-heading"><div><p className="eyebrow"><SectionEmblem name="quick" />QUICK ACTIONS</p><h2>Pick up where you left off</h2></div></div>
               <div className="quick-actions">
-                {[['project', 'Create project', 'Document a new piece of work'], ['skills', 'Add a skill', 'Highlight your strengths'], ['resume', 'Upload resume', 'Keep your PDF current'], ['blog', 'Write an article', 'Share a published insight']].map(([destination, label, description]) => <Link className={`quick-action quick-action--${destination}`} key={destination} to={destination === 'resume' ? '/dashboard/resume' : `/dashboard/${destination === 'skills' ? 'skill' : destination}`}><SectionEmblem name={destination === 'skills' ? 'skills' : destination} /><span><strong>{label}</strong><small>{description}</small></span><b aria-hidden="true">↗</b></Link>)}
+                {[['project', 'Create project', 'Document a new piece of work'], ['skills', 'Add a skill', 'Highlight your strengths'], ['resume', 'Upload resume', 'Keep your PDF current'], ['blog', 'Write an article', 'Share a published insight'], ['profile', 'Share portfolio', 'Open your QR code and public link']].map(([destination, label, description]) => <Link className={`quick-action quick-action--${destination}`} key={destination} to={destination === 'resume' ? '/dashboard/resume' : `/dashboard/${destination === 'skills' ? 'skill' : destination}`}><SectionEmblem name={destination === 'skills' ? 'skills' : destination === 'profile' ? 'quick' : destination} /><span><strong>{label}</strong><small>{description}</small></span><b aria-hidden="true">↗</b></Link>)}
               </div>
               <div className="workspace-section-heading modules-heading"><div><p className="eyebrow">CONTENT MANAGEMENT</p><h2>Portfolio modules</h2><p className="muted">Manage content and choose what appears on your public profile.</p></div><span className="module-count">{visibleResources.length} sections</span></div>
               <div className="resource-grid workspace-resource-grid">{visibleResources.map(([type, label]) => <Link className={`resource-card resource-card--${type}`} key={type} to={`/dashboard/${type}`}><SectionEmblem name={moduleIcon(type)} /><span className="resource-copy"><strong>{label}</strong><small>{counts[type] ?? 0} saved</small></span><span className="arrow">↗</span></Link>)}</div>
@@ -418,6 +900,7 @@ export function DashboardPage() {
 
 export function ProfilePage() {
   const [profile, setProfile] = useState(null)
+  const [academicRecord, setAcademicRecord] = useState(null)
   const [translationLanguage, setTranslationLanguage] = useState('te')
   const [profileImageFile, setProfileImageFile] = useState(null)
   const [profileImagePreview, setProfileImagePreview] = useState('')
@@ -426,7 +909,14 @@ export function ProfilePage() {
   const [notice, setNotice] = useState('')
   const [error, setError] = useState('')
   const [submitting, setSubmitting] = useState(false)
-  useEffect(() => { api('/profile').then((result) => setProfile(result.profile)).catch((requestError) => setError(requestError.message)) }, [])
+  useEffect(() => {
+    Promise.all([api('/profile'), api('/profile/academic-record')])
+      .then(([result, academicResult]) => {
+        setProfile(result.profile)
+        setAcademicRecord(academicResult.record)
+      })
+      .catch((requestError) => setError(requestError.message))
+  }, [])
   useEffect(() => {
     if (!profileImageFile) {
       setProfileImagePreview('')
@@ -447,6 +937,47 @@ export function ProfilePage() {
       },
     },
   }))
+  const submitForReview = async () => {
+    setSubmitting(true)
+    setNotice('')
+    setError('')
+    try {
+      await api('/profile/submit', { method: 'POST' })
+      const result = await api('/profile')
+      setProfile(result.profile)
+      setNotice('Your portfolio was submitted for administrator review.')
+    } catch (requestError) {
+      setError(requestError.message)
+    } finally {
+      setSubmitting(false)
+    }
+  }
+  const uploadProfileImage = async () => {
+    if (!profileImageFile) {
+      setError('Choose a PNG, JPEG, or WebP image first.')
+      return
+    }
+    setProfileImageBusy(true)
+    setError('')
+    setNotice('')
+    try {
+      const body = new FormData()
+      body.append('image', profileImageFile)
+      const result = await api('/profile/image', { method: 'POST', body })
+      setProfile((current) => ({
+        ...current,
+        brandKit: { ...current.brandKit, profileImageUrl: result.imageUrl },
+        approvalStatus: result.approvalStatus,
+        isPublished: result.isPublished,
+      }))
+      setProfileImageFile(null)
+      setNotice('Profile image uploaded and saved. Submit the updated portfolio for approval before it appears publicly.')
+    } catch (requestError) {
+      setError(requestError.message)
+    } finally {
+      setProfileImageBusy(false)
+    }
+  }
   const save = async (event) => {
     event.preventDefault()
     setBusy(true)
@@ -461,32 +992,6 @@ export function ProfilePage() {
     } finally {
       setBusy(false)
     }
-    const uploadProfileImage = async () => {
-      if (!profileImageFile) {
-        setError('Choose a PNG, JPEG, or WebP image first.')
-        return
-      }
-      setProfileImageBusy(true)
-      setError('')
-      setNotice('')
-      try {
-        const body = new FormData()
-        body.append('image', profileImageFile)
-        const result = await api('/profile/image', { method: 'POST', body })
-        setProfile((current) => ({
-          ...current,
-          brandKit: { ...current.brandKit, profileImageUrl: result.imageUrl },
-          approvalStatus: result.approvalStatus,
-          isPublished: result.isPublished,
-        }))
-        setProfileImageFile(null)
-        setNotice('Profile image uploaded and saved. Submit the updated portfolio for approval before it appears publicly.')
-      } catch (requestError) {
-        setError(requestError.message)
-      } finally {
-        setProfileImageBusy(false)
-      }
-    }
   }
   if (error && !profile) return <main className="container"><Notice error>{error}</Notice></main>
   if (!profile) return <Loading />
@@ -496,7 +1001,7 @@ export function ProfilePage() {
       <div className="profile-save-bar"><p className="muted">Profile details save here; Discover fields are search filters only.</p><button className="button" type="submit" form="profile-settings-form" disabled={busy}>{busy ? 'Saving…' : 'Save profile'}</button></div>
       <form id="profile-settings-form" className="form-stack" onSubmit={save}>
         <Card className="form-grid">
-          <label>Public profile URL<input value={`/portfolio/${profile.slug}`} disabled /><small>This link becomes public after administrator approval.</small></label>
+          <label>Public profile URL<input value={`/portfolio/${encodeURIComponent(profile.publicId || profile.slug)}`} disabled /><small>This link becomes public after administrator approval.</small></label>
           <label>Profile address<input required minLength="3" maxLength="60" pattern="[a-z0-9]+(-[a-z0-9]+)*" value={profile.slug} onChange={(event) => update('slug', event.target.value)} /><small>Lowercase letters, numbers, and hyphens.</small></label>
           <label>Professional headline<input maxLength="180" value={profile.headline || ''} onChange={(event) => update('headline', event.target.value)} placeholder="e.g. Computer Science student & frontend developer" /></label>
           <label>Location<input maxLength="200" value={profile.location || ''} onChange={(event) => update('location', event.target.value)} /></label>
@@ -508,6 +1013,14 @@ export function ProfilePage() {
           <label className="span-two">Career objective<textarea rows="3" maxLength="3000" value={profile.careerObjective || ''} onChange={(event) => update('careerObjective', event.target.value)} /></label>
           <label>Phone<input maxLength="40" value={profile.phone || ''} onChange={(event) => update('phone', event.target.value)} /></label>
           <div className="privacy-options"><label className="check"><input type="checkbox" checked={Boolean(profile.emailPublic)} onChange={(event) => update('emailPublic', event.target.checked)} />Show my email publicly</label><label className="check"><input type="checkbox" checked={Boolean(profile.phonePublic)} onChange={(event) => update('phonePublic', event.target.checked)} />Show my phone publicly</label></div>
+        </Card>
+        <Card className="academic-record-card">
+          <p className="eyebrow">ACADEMIC RECORD</p>
+          <h2>Official enrollment</h2>
+          {academicRecord
+            ? <div className="form-grid">{[['Department', academicRecord.department], ['Course', academicRecord.course], ['Year', academicRecord.year], ['Batch', academicRecord.batch], ['Semester', academicRecord.semester]].map(([label, value]) => <p key={label}><strong>{label}:</strong> {value || '—'}</p>)}</div>
+            : <p className="muted">Your academic enrollment details have not been assigned yet.</p>}
+          <p className="muted small-text">These private records are maintained by an administrator and are not shown on your public portfolio.</p>
         </Card>
         <Card><p className="eyebrow">PORTFOLIO SECTIONS</p><div className="privacy-options">{['about', 'objective', 'skills', 'education', 'projects', 'certifications', 'experience', 'internships', 'fellowships', 'achievements', 'social-links', 'career-preferences', 'blog', 'testimonials', 'learning-journey', 'resume'].map((section) => <label key={section} className="check"><input type="checkbox" checked={profile.sectionVisibility?.[section] !== false} onChange={(event) => update('sectionVisibility', { ...(profile.sectionVisibility || {}), [section]: event.target.checked })} />Show {section.replace(/-/g, ' ')}</label>)}</div></Card>
         <Card><p className="eyebrow">PORTFOLIO APPEARANCE</p><div className="form-grid">
@@ -537,6 +1050,11 @@ export function ProfilePage() {
           <label>Localized SEO description<input maxLength="300" value={profile.translations?.[translationLanguage]?.metaDescription || ''} onChange={(event) => updateTranslation('metaDescription', event.target.value)} /></label>
         </div><p className="muted small-text">Translations are stored in MongoDB with your profile and selected on the public portfolio URL using `?lang=en`, `?lang=te`, or `?lang=hi`.</p></Card>
         <Card><p className="eyebrow">PORTFOLIO APPROVAL</p><p><strong>Status:</strong> {profile.approvalStatus || 'draft'}</p>{profile.approvalStatus === 'rejected' ? <p className="notice error">Admin feedback: {profile.rejectionReason}</p> : null}<p className="muted small-text">Save your changes, then submit your portfolio for review. Only public items appear after approval. Editing an approved portfolio makes it private until it is approved again.</p></Card>
+        <Card className="profile-qr-panel"><div className="card-heading"><div><p className="eyebrow">PORTFOLIO SHARING</p><h2>Your portfolio QR code</h2></div><SectionEmblem name="quick" /></div>
+          {profile.approvalStatus === 'approved' && profile.isPublished
+            ? <><p className="muted small-text">Permanent public URL: /portfolio/{encodeURIComponent(profile.publicId || profile.slug)}</p><p className="muted small-text">This QR code contains only your unique public portfolio link. Scanning it opens the portfolio with your current visibility settings.</p><PortfolioQRCode url={`/portfolio/${encodeURIComponent(profile.publicId || profile.slug)}`} filename={`${profile.name || 'student'}-${profile.publicId || profile.slug}-portfolio`} triggerLabel="View QR Code" /></>
+            : <p className="muted small-text">Your QR code becomes available after your portfolio is approved and published.</p>}
+        </Card>
         <Notice>{notice}</Notice><Notice error>{error}</Notice><button className="button" disabled={busy}>{busy ? 'Saving…' : 'Save profile'}</button>
         <button type="button" className="button button-outline" disabled={submitting || busy || profile.approvalStatus === 'pending'} onClick={submitForReview}>{submitting ? 'Submitting…' : profile.approvalStatus === 'pending' ? 'Awaiting review' : 'Submit portfolio for review'}</button>
       </form>
@@ -602,7 +1120,8 @@ export function ItemsPage() {
     setForm(next)
     setEditing(item.id)
     setError('')
-    window.scrollTo({ top: 0, behavior: 'smooth' })
+    const behavior = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'
+    window.scrollTo({ top: 0, behavior })
   }
   const remove = async (id) => {
     if (!window.confirm('Delete this item? This cannot be undone.')) return
@@ -741,8 +1260,9 @@ export function ResumePage() {
       setError(requestError.message)
     }
   }
-  return <main className="container dashboard narrow">
-    <SectionTitle eyebrow="RESUME CENTER" title="Manage your resume" description="Store one PDF securely. Your resume is private by default and has a 5 MB limit." />
+  return <main className="container dashboard resume-dashboard">
+    <SectionTitle eyebrow="RESUME CENTER" title="Build and manage your resume" description="Create a profile-backed resume, save versions, export a PDF, or manage an existing private PDF upload." />
+    <ResumeBuilder />
     {loading ? <Loading /> : <Card>
       {resume ? <><div className="card-heading"><div><p className="eyebrow">SAVED RESUME</p><h2>{resume.originalName}</h2><p className="muted">{(resume.size / 1024).toFixed(0)} KB · Updated {new Date(resume.updatedAt).toLocaleDateString()} · {resume.downloadCount || 0} downloads</p></div><span className={resume.isPublic ? 'status-pill live' : 'status-pill'}>{resume.isPublic ? 'Public after approval' : 'Private'}</span></div><div className="actions"><button type="button" className="button button-outline" onClick={download}>Download PDF</button><button type="button" className="button button-danger" disabled={busy} onClick={remove}>Delete resume</button></div><label className="check"><input type="checkbox" checked={isPublic} onChange={(event) => changeVisibility(event.target.checked)} />Allow the resume to appear on my approved portfolio</label></> : <p className="muted">No resume uploaded yet.</p>}
       <form className="form-stack resume-upload" onSubmit={upload}><label>{resume ? 'Replace PDF resume' : 'Upload PDF resume'}<input type="file" accept="application/pdf,.pdf" onChange={(event) => setFile(event.target.files?.[0] || null)} /></label>{!resume ? <label className="check"><input type="checkbox" checked={isPublic} onChange={(event) => setIsPublic(event.target.checked)} />Allow the resume to appear on my approved portfolio</label> : null}<button className="button" disabled={busy || !file}>{busy ? 'Uploading…' : resume ? 'Replace resume' : 'Upload resume'}</button></form>
@@ -768,6 +1288,8 @@ export function PublicPortfolioPage({ slugOverride = '', previewMode = false, tr
   const [previewDevice, setPreviewDevice] = useState('desktop')
   const [presentation, setPresentation] = useState(false)
   const [presentationIndex, setPresentationIndex] = useState(0)
+  const [scrollRevealEnabled, setScrollRevealEnabled] = useState(false)
+  const portfolioRootRef = useRef(null)
   useEffect(() => {
     Promise.all([
     previewMode ? api(`/portfolio-tools/preview?lang=${language}`) : api(`/public/${encodeURIComponent(slug)}?lang=${language}`),
@@ -779,7 +1301,7 @@ export function PublicPortfolioPage({ slugOverride = '', previewMode = false, tr
   }, [slug, language])
   useEffect(() => {
     if (!profile || previewMode) return undefined
-    const title = profile.metaTitle || `${profile.name} — Portfolio`
+    const title = `${profile.metaTitle || `${profile.name} — Portfolio`} | Students Portfolio`
     const description = String(profile.metaDescription || profile.about || profile.headline || 'Explore this professional portfolio.').replace(/\s+/g, ' ').slice(0, 160)
     document.title = title
     const setMeta = (selector, attribute, value) => {
@@ -795,7 +1317,7 @@ export function PublicPortfolioPage({ slugOverride = '', previewMode = false, tr
     setMeta('meta[property="og:title"]', 'property', title)
     setMeta('meta[property="og:description"]', 'property', description)
     return () => {
-      document.title = 'Portfolio — Your career, your work'
+      document.title = 'Students Portfolio'
       document.head.querySelector('meta[name="description"]')?.setAttribute('content', 'Build and share a professional portfolio of your skills, projects, and experience.')
       document.head.querySelector('meta[property="og:title"]')?.remove()
       document.head.querySelector('meta[property="og:description"]')?.remove()
@@ -813,7 +1335,7 @@ export function PublicPortfolioPage({ slugOverride = '', previewMode = false, tr
     const record = (eventType, target) => api(`/portfolio-tools/public/${encodeURIComponent(slug)}/journey`, {
       method: 'POST',
       body: jsonBody({ eventType, sessionId, target }),
-    }).catch((requestError) => { if (active) setTrackingError(`Visitor analytics unavailable: ${requestError.message}`) })
+    }).catch((requestError) => { if (active) setTrackingError(`Visitor tracking unavailable: ${requestError.message}`) })
     record('page', 'portfolio')
     const seen = new Set()
     const observer = new IntersectionObserver((entries) => {
@@ -828,6 +1350,29 @@ export function PublicPortfolioPage({ slugOverride = '', previewMode = false, tr
     document.querySelectorAll('[data-journey-target]').forEach((section) => observer.observe(section))
     return () => { active = false; observer.disconnect() }
   }, [profile, slug, trackingEnabled, previewMode])
+  useEffect(() => {
+    const root = portfolioRootRef.current
+    const prefersReducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    if (!profile || !root || profile.theme?.animationEnabled === false || prefersReducedMotion || typeof IntersectionObserver === 'undefined') {
+      setScrollRevealEnabled(false)
+      return undefined
+    }
+    const targets = root.querySelectorAll('[data-scroll-reveal]')
+    if (!targets.length) {
+      setScrollRevealEnabled(false)
+      return undefined
+    }
+    const observer = new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue
+        entry.target.classList.add('is-revealed')
+        observer.unobserve(entry.target)
+      }
+    }, { threshold: 0.12, rootMargin: '0px 0px -8% 0px' })
+    targets.forEach((target) => observer.observe(target))
+    setScrollRevealEnabled(true)
+    return () => observer.disconnect()
+  }, [profile])
   const presentationGroups = profile
     ? resourceTypes.filter(([type]) => profile.items.some((item) => item.type === type)
       && (!recruiterMode || ['skill', 'project', 'education', 'certification', 'experience', 'internship', 'fellowship', 'achievement'].includes(type)))
@@ -854,7 +1399,8 @@ export function PublicPortfolioPage({ slugOverride = '', previewMode = false, tr
   }, [presentation, presentationSlides.length])
   useEffect(() => {
     if (!presentation) return
-    document.querySelector(presentationSlides[presentationIndex]?.selector)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    const behavior = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'
+    document.querySelector(presentationSlides[presentationIndex]?.selector)?.scrollIntoView({ behavior, block: 'center' })
   }, [presentation, presentationIndex, presentationSlides])
   const PublicRoot = previewMode ? 'div' : 'main'
   if (error) return <PublicRoot className="container"><SectionTitle title="Portfolio unavailable" description={error} /><Link to="/discover" className="button">Discover other students</Link></PublicRoot>
@@ -931,7 +1477,7 @@ export function PublicPortfolioPage({ slugOverride = '', previewMode = false, tr
   const publicSocialLinks = profile.items.filter((item) => item.type === 'social-link' && item.url)
   const hasOverviewPair = Boolean(profile.about && isSectionVisible('about') && sectionSkills.length)
   const greeting = { en: 'Hello,', te: 'నమస్కారం,', hi: 'नमस्ते,' }[language]
-  return <PublicRoot className={`public-portfolio theme-${portfolioTheme.layout || 'modern'} ${showcaseLayout ? 'portfolio-showcase' : ''} device-preview--${previewDevice} ${portfolioTheme.animationEnabled === false ? 'motion-disabled' : ''} ${presentation ? 'presentation-mode' : ''}`} style={{ '--portfolio-accent': portfolioTheme.primaryColor || '#18C9C4', '--portfolio-secondary': portfolioTheme.secondaryColor || '#07515B', backgroundColor: portfolioBackground, backgroundImage: portfolioGradient, fontFamily: portfolioTheme.font === 'serif' ? '"Instrument Serif", Georgia, serif' : portfolioTheme.font === 'sans' ? 'Inter, sans-serif' : undefined }}>
+  return <PublicRoot ref={portfolioRootRef} className={`public-portfolio theme-${portfolioTheme.layout || 'modern'} ${showcaseLayout ? 'portfolio-showcase' : ''} device-preview--${previewDevice} ${portfolioTheme.animationEnabled === false ? 'motion-disabled' : ''} ${scrollRevealEnabled ? 'scroll-motion-enabled' : ''} ${presentation ? 'presentation-mode' : ''}`} style={{ '--portfolio-accent': portfolioTheme.primaryColor || '#18C9C4', '--portfolio-secondary': portfolioTheme.secondaryColor || '#07515B', backgroundColor: portfolioBackground, backgroundImage: portfolioGradient, fontFamily: portfolioTheme.font === 'serif' ? '"Instrument Serif", Georgia, serif' : portfolioTheme.font === 'sans' ? 'Inter, sans-serif' : undefined }}>
     {!presentation && showControls ? <div className="public-view-controls container">
       <label>Language<select aria-label="Portfolio language" value={language} onChange={(event) => changeLanguage(event.target.value)}><option value="en">English</option><option value="te">తెలుగు</option><option value="hi">हिन्दी</option></select></label>
       <div className="device-switcher" aria-label="Live device preview">{[['desktop', 'Desktop'], ['tablet', 'Tablet'], ['mobile', 'Mobile']].map(([device, label]) => <button type="button" key={device} aria-pressed={previewDevice === device} onClick={() => setPreviewDevice(device)}>{label}</button>)}</div>
@@ -941,9 +1487,10 @@ export function PublicPortfolioPage({ slugOverride = '', previewMode = false, tr
     <Notice error>{trackingError}</Notice>
     <section className={`public-hero container${showcaseLayout ? ' portfolio-hero' : ''}`} id="portfolio-top" hidden={!showSlide('hero')}>
       {showcaseLayout ? <>
-        <div className="portfolio-hero__copy">
+        <div className="portfolio-hero__copy" data-scroll-reveal="up">
           <p className="portfolio-hello">{greeting}</p>
           <h1>I'm <span>{profile.name}</span></h1>
+          {profile.verified ? <span className="public-verified-badge">✓ Verified student</span> : null}
           <p className="public-headline">{profile.headline || 'Building my next opportunity'}</p>
           <p className="portfolio-hero__meta">{[profile.college, profile.department, profile.graduationYear, profile.location].filter(Boolean).join(' · ')}</p>
           <div className="actions">
@@ -954,7 +1501,7 @@ export function PublicPortfolioPage({ slugOverride = '', previewMode = false, tr
           </div>
           {publicSocialLinks.length ? <div className="portfolio-social-links">{publicSocialLinks.map((item) => <a href={item.url} key={item.id} target="_blank" rel="noreferrer" aria-label={item.label || item.platform}>{item.label || item.platform || 'Social'} <span aria-hidden="true">↗</span></a>)}</div> : null}
         </div>
-        <div className="portfolio-hero__art" aria-hidden="true">
+        <div className="portfolio-hero__art" data-scroll-reveal="right" aria-hidden="true">
           <svg viewBox="0 0 520 340" fill="none" xmlns="http://www.w3.org/2000/svg">
             <defs><linearGradient id="portfolio-screen" x1="140" y1="62" x2="370" y2="250" gradientUnits="userSpaceOnUse"><stop stopColor="#0E7278" /><stop offset="1" stopColor="#063D49" /></linearGradient><linearGradient id="portfolio-lid" x1="110" y1="214" x2="400" y2="302" gradientUnits="userSpaceOnUse"><stop stopColor="#D7F3F0" /><stop offset="1" stopColor="#7DCFC8" /></linearGradient><filter id="portfolio-glow" x="30" y="12" width="460" height="320" colorInterpolationFilters="sRGB" filterUnits="userSpaceOnUse"><feGaussianBlur stdDeviation="18" /></filter></defs>
             <ellipse cx="268" cy="271" rx="184" ry="25" fill="#13D6CF" fillOpacity=".25" filter="url(#portfolio-glow)" />
@@ -970,30 +1517,39 @@ export function PublicPortfolioPage({ slugOverride = '', previewMode = false, tr
           </svg>
         </div>
       </> : <>
-        <p className="eyebrow">{recruiterMode ? 'RECRUITER VIEW' : 'PROFESSIONAL PORTFOLIO'}</p>{profile.brandKit?.profileImageUrl ? <img className="brand-profile-image" src={resolveAssetUrl(profile.brandKit.profileImageUrl)} alt={`${profile.name} portrait`} loading="lazy" /> : null}<h1>{profile.name}</h1><p className="public-headline">{profile.headline || 'Building my next opportunity'}</p><p className="muted">{[profile.college, profile.department, profile.graduationYear, profile.location].filter(Boolean).join(' · ')}</p><div className="actions"><button className="button" onClick={share}>Copy portfolio link</button><a className="button button-outline" href="#section-contact">Contact me</a></div>{profile.resume && isSectionVisible('resume') ? <a className="text-link recruiter-resume" href={`${API_URL}/public/${encodeURIComponent(slug)}/resume`} target="_blank" rel="noreferrer">Download resume ↗</a> : null}
+        <p className="eyebrow" data-scroll-reveal="up">{recruiterMode ? 'RECRUITER VIEW' : 'PROFESSIONAL PORTFOLIO'}</p>{profile.brandKit?.profileImageUrl ? <img className="brand-profile-image" data-scroll-reveal="right" src={resolveAssetUrl(profile.brandKit.profileImageUrl)} alt={`${profile.name} portrait`} loading="lazy" /> : null}<h1 data-scroll-reveal="up">{profile.name}</h1>{profile.verified ? <span className="public-verified-badge" data-scroll-reveal="up">✓ Verified student</span> : null}<p className="public-headline" data-scroll-reveal="up">{profile.headline || 'Building my next opportunity'}</p><p className="muted" data-scroll-reveal="up">{[profile.college, profile.department, profile.graduationYear, profile.location].filter(Boolean).join(' · ')}</p><div className="actions" data-scroll-reveal="up"><button className="button" onClick={share}>Copy portfolio link</button><a className="button button-outline" href="#section-contact">Contact me</a></div>{profile.resume && isSectionVisible('resume') ? <a className="text-link recruiter-resume" data-scroll-reveal="up" href={`${API_URL}/public/${encodeURIComponent(slug)}/resume`} target="_blank" rel="noreferrer">Download resume ↗</a> : null}
       </>}
     </section>
     <div className={`container public-content${hasOverviewPair && showcaseLayout ? ' portfolio-overview-paired' : ''}`}>
-      {profile.about && isSectionVisible('about') ? <Card className="public-about" id="section-about" data-journey-target="about" hidden={!showSlide('about')}><p className="eyebrow"><SectionEmblem name="about" />{sectionTranslations[language].about}</p><p className="long-text">{profile.about}</p>{showcaseLayout && portfolioStats.length ? <div className="portfolio-stat-row">{portfolioStats.map(([label, count]) => <div key={label}><strong>{count}</strong><span>{label}</span></div>)}</div> : null}</Card> : null}
-      {profile.careerObjective && isSectionVisible('objective') ? <Card className="public-objective" id="section-objective" data-journey-target="objective" hidden={!showSlide('objective')}><p className="eyebrow"><SectionEmblem name="timeline" />{sectionTranslations[language].objective}</p><p className="long-text">{profile.careerObjective}</p></Card> : null}
-      {profile.resume && isSectionVisible('resume') ? <Card id="section-resume" data-journey-target="resume" hidden={!showSlide('resume')}><p className="eyebrow"><SectionEmblem name="resume" />RESUME</p><h3>{profile.resume.originalName}</h3><a className="button button-outline" href={`${API_URL}/public/${encodeURIComponent(slug)}/resume`} target="_blank" rel="noreferrer">Download resume</a></Card> : null}
-      {careerEvents.length && ['education', 'experience', 'internships', 'certifications', 'achievements', 'projects', 'learning-journey'].some(isSectionVisible) ? <section className="career-map" id="section-career" data-journey-target="career" hidden={!showSlide('career')}>
+      {profile.about && isSectionVisible('about') ? <Card className="public-about" id="section-about" data-scroll-reveal="left" data-journey-target="about" hidden={!showSlide('about')}>
+        <p className="eyebrow"><SectionEmblem name="about" />{sectionTranslations[language].about}</p>
+        <div className={`portfolio-about-content${showcaseLayout && profile.brandKit?.profileImageUrl ? ' has-image' : ''}`}>
+          <p className="long-text">{profile.about}</p>
+          {showcaseLayout && profile.brandKit?.profileImageUrl ? <img className="portfolio-about-image" data-scroll-reveal="right" src={resolveAssetUrl(profile.brandKit.profileImageUrl)} alt={`${profile.name} portrait`} loading="lazy" /> : null}
+        </div>
+        {showcaseLayout && portfolioStats.length ? <div className="portfolio-stat-row">{portfolioStats.map(([label, count]) => <div key={label}><strong>{count}</strong><span>{label}</span></div>)}</div> : null}
+      </Card> : null}
+      {profile.careerObjective && isSectionVisible('objective') ? <Card className="public-objective" id="section-objective" data-scroll-reveal="up" data-journey-target="objective" hidden={!showSlide('objective')}><p className="eyebrow"><SectionEmblem name="timeline" />{sectionTranslations[language].objective}</p><p className="long-text">{profile.careerObjective}</p></Card> : null}
+      {profile.resume && isSectionVisible('resume') ? <Card id="section-resume" data-scroll-reveal="up" data-journey-target="resume" hidden={!showSlide('resume')}><p className="eyebrow"><SectionEmblem name="resume" />RESUME</p><h3>{profile.resume.originalName}</h3><a className="button button-outline" href={`${API_URL}/public/${encodeURIComponent(slug)}/resume`} target="_blank" rel="noreferrer">Download resume</a></Card> : null}
+      {careerEvents.length && ['education', 'experience', 'internships', 'certifications', 'achievements', 'projects', 'learning-journey'].some(isSectionVisible) ? <section className="career-map" id="section-career" data-scroll-reveal="up" data-journey-target="career" hidden={!showSlide('career')}>
         <p className="eyebrow"><SectionEmblem name="timeline" />{sectionTranslations[language].career}</p><h2 className="career-map-title">The path so far</h2>
-        <div className="career-track">{careerEvents.map(({ item, date, title }) => <article className="career-event" key={`${item.id}-${date}`}><SectionEmblem name={item.type === 'education' ? 'education' : item.type === 'certification' ? 'certifications' : item.type === 'achievement' ? 'achievements' : item.type === 'skill' ? 'skills' : item.type === 'learning' ? 'learning' : item.type === 'project' ? 'projects' : 'experience'} /><div><time>{date}</time><h3>{title}</h3><p className="muted">{[item.organization, item.institution, item.degree, item.category].filter(Boolean).join(' · ')}</p></div></article>)}</div>
+        <div className="career-track">{careerEvents.map(({ item, date, title }, index) => <article className="career-event" data-scroll-reveal="timeline" style={{ '--portfolio-reveal-delay': `${Math.min(index, 6) * 70}ms` }} key={`${item.id}-${date}`}><SectionEmblem name={item.type === 'education' ? 'education' : item.type === 'certification' ? 'certifications' : item.type === 'achievement' ? 'achievements' : item.type === 'skill' ? 'skills' : item.type === 'learning' ? 'learning' : item.type === 'project' ? 'projects' : 'experience'} /><div><time>{date}</time><h3>{title}</h3><p className="muted">{[item.organization, item.institution, item.degree, item.category].filter(Boolean).join(' · ')}</p></div></article>)}</div>
       </section> : null}
       {visibleGroups.map(([type, label]) => {
         const visibilityKey = sectionName(type)
         if (!isSectionVisible(visibilityKey)) return null
         const emblemType = type === 'certification' ? 'certifications' : type === 'achievement' ? 'achievements' : type === 'career-preference' ? 'experience' : type === 'testimonial' ? 'testimonials' : type
         const sectionItems = profile.items.filter((item) => item.type === type)
-        return <section key={type} id={`section-${visibilityKey}`} data-journey-target={visibilityKey} hidden={!showSlide(type)} className={type === 'project' ? 'public-projects-section portfolio-projects-section' : type === 'skill' ? 'portfolio-skills-section' : undefined}>
+        return <section key={type} id={`section-${visibilityKey}`} data-scroll-reveal="up" data-journey-target={visibilityKey} hidden={!showSlide(type)} className={type === 'project' ? 'public-projects-section portfolio-projects-section' : type === 'skill' ? 'portfolio-skills-section' : undefined}>
           <p className="eyebrow"><SectionEmblem name={emblemType} />{sectionTranslations[language][type] || label.toUpperCase()}</p>
           {type === 'learning' ? <div className="practice-calendar"><div className="card-heading"><h3>Learning activity</h3><span>{calendarToday.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}</span></div><div className="calendar-grid">{['S', 'M', 'T', 'W', 'T', 'F', 'S'].map((day, index) => <span className="calendar-label" key={`${day}-${index}`}>{day}</span>)}{Array.from({ length: calendarOffset }, (_, index) => <span key={`blank-${index}`} />)}{calendarDays.map((day) => <span key={day} className={practicedDays.has(day) ? 'calendar-day practiced' : 'calendar-day'} title={practicedDays.has(day) ? `Learning activity on day ${day}` : undefined}>{day}</span>)}</div></div> : null}
           <div className={`public-items ${type === 'skill' ? 'skill-showcase' : ''} ${type === 'blog' ? 'article-showcase' : ''} ${type === 'project' ? 'project-showcase' : ''}`}>
             {sectionItems.map((item, index) => {
               const title = item.name || item.title || item.role || item.institution || item.platform || item.jobTitle
               const metadata = [type === 'project' ? '' : item.category, item.organization, item.degree, item.type, item.level != null ? `${item.level}%` : item.progress != null ? `${item.progress}% complete` : ''].filter(Boolean).join(' · ')
-              return <Card key={item.id} id={type === 'project' ? `project-${item.id}` : undefined} data-journey-event={type === 'project' ? 'project' : undefined} data-journey-target={type === 'project' ? item.id : undefined} className={`${type === 'skill' ? 'skill-card' : type === 'testimonial' ? 'testimonial-card' : type === 'blog' ? 'article-card' : type === 'learning' ? 'learning-card' : ''} ${type === 'project' ? 'project-showcase-card' : ''}`}>
+              const revealDirection = type === 'project' ? (index % 2 ? 'right' : 'left') : type === 'skill' ? (index % 2 ? 'left' : 'up') : 'up'
+              const revealVariant = type === 'project' ? 'project' : type === 'skill' ? 'skill' : 'card'
+              return <Card key={item.id} id={type === 'project' ? `project-${item.id}` : undefined} data-scroll-reveal={revealVariant} data-journey-event={type === 'project' ? 'project' : undefined} data-journey-target={type === 'project' ? item.id : undefined} style={{ '--portfolio-reveal-delay': `${Math.min(index, 6) * 70}ms` }} className={`portfolio-reveal--${revealDirection} ${type === 'skill' ? 'skill-card' : type === 'testimonial' ? 'testimonial-card' : type === 'blog' ? 'article-card' : type === 'learning' ? 'learning-card' : ''} ${type === 'project' ? 'project-showcase-card' : ''}`}>
                 {type === 'project' ? <div className="project-card__media">
                   {item.featuredImage
                     ? <img className="project-card__image" src={resolveAssetUrl(item.featuredImage)} alt={`${title || 'Project'} preview`} loading="lazy" />
@@ -1021,9 +1577,21 @@ export function PublicPortfolioPage({ slugOverride = '', previewMode = false, tr
           </div>
         </section>
       })}
+      {profile.teamProjects?.length ? <section className="public-team-projects" id="section-team-projects" data-scroll-reveal="up" data-journey-target="team-projects">
+        <p className="eyebrow"><SectionEmblem name="projects" />TEAM PROJECTS</p>
+        <div className="public-items project-showcase">
+          {profile.teamProjects.map((project, index) => <Card className={`project-showcase-card portfolio-reveal--${index % 2 ? 'right' : 'left'}`} data-scroll-reveal="project" style={{ '--portfolio-reveal-delay': `${Math.min(index, 6) * 70}ms` }} key={project.id}>
+            <h3>{project.title}</h3>
+            {project.description ? <p className="long-text">{project.description}</p> : null}
+            {project.technologies?.length ? <p className="tag-row project-card__technologies">{project.technologies.map((technology) => <span className="tag" key={technology}>{technology}</span>)}</p> : null}
+            <p className="muted project-card__meta">{project.progress || 0}% complete</p>
+            {project.repositoryUrl || project.liveUrl ? <div className="actions project-card__actions">{project.liveUrl ? <a className="text-link" href={project.liveUrl} target="_blank" rel="noreferrer">View live project ↗</a> : null}{project.repositoryUrl ? <a className="text-link" href={project.repositoryUrl} target="_blank" rel="noreferrer">Source code ↗</a> : null}</div> : null}
+          </Card>)}
+        </div>
+      </section> : null}
       <section id="section-contact" data-journey-target="contact" hidden={!showSlide('contact')} className="public-contact-section">
         <p className="eyebrow"><SectionEmblem name="contact" />CONTACT</p>
-        <Card className="public-contact-card">
+        <Card className="public-contact-card" data-scroll-reveal="up">
           <div><h2>Start a conversation</h2><p className="muted">Your message is sent privately to this portfolio owner. Contact details are not displayed publicly.</p></div>
           <form className="form-grid" onSubmit={submitContact}>
             <label>Your name<input required minLength="2" maxLength="120" autoComplete="name" value={contactForm.name} onChange={(event) => setContactForm({ ...contactForm, name: event.target.value })} /></label>
@@ -1035,7 +1603,7 @@ export function PublicPortfolioPage({ slugOverride = '', previewMode = false, tr
       </section>
     </div>
     {!previewMode && !presentation ? <footer className="portfolio-site-footer">
-      <div className="portfolio-footer-contact">
+      <div className="portfolio-footer-contact" data-scroll-reveal="up">
         <strong>{profile.name}</strong>
         {profile.email ? <a href={`mailto:${profile.email}`}>{profile.email}</a> : null}
         {profile.phone ? <a href={`tel:${profile.phone}`}>{profile.phone}</a> : null}
@@ -1043,7 +1611,7 @@ export function PublicPortfolioPage({ slugOverride = '', previewMode = false, tr
         <a href="#section-contact">Send a message</a>
       </div>
       {publicSocialLinks.length ? <nav className="portfolio-footer-social" aria-label="Social profiles">{publicSocialLinks.map((item) => <a href={item.url} key={item.id} target="_blank" rel="noreferrer">{item.label || item.platform || 'Social'} ↗</a>)}</nav> : null}
-      <div className="portfolio-footer-bottom"><Link to="/discover">Discover more portfolios</Link><span>© {new Date().getFullYear()} {profile.name}</span></div>
+      <div className="portfolio-footer-bottom"><Link to="/discover">Discover more portfolios</Link><span>© {new Date().getFullYear()} Students Portfolio · {profile.name}</span></div>
     </footer> : null}
   </PublicRoot>
 }
@@ -1335,8 +1903,17 @@ export function NotificationsPage() {
       setError(requestError.message)
     }
   }
+  const markAllRead = async () => {
+    try {
+      await api('/notifications/read-all', { method: 'PATCH' })
+      await refresh()
+    } catch (requestError) {
+      setError(requestError.message)
+    }
+  }
   return <main className="container dashboard narrow">
     <SectionTitle eyebrow="ACCOUNT UPDATES" title="Notifications" description="Portfolio review updates and important account notices." />
+    <button className="button button-outline small" type="button" onClick={markAllRead}>Mark all as read</button>
     <Notice error>{error}</Notice>
     {loading ? <Loading /> : notifications.length ? <div className="item-list">{notifications.map((item) => <Card key={item._id}><div className="card-heading"><div><p className="eyebrow">{item.type.replace(/_/g, ' ')}</p><h3>{item.title}</h3></div>{item.readAt ? <span className="status-pill live">Read</span> : <span className="status-pill">New</span>}</div><p className="muted">{item.message}</p><div className="card-heading"><small className="muted">{new Date(item.createdAt).toLocaleString()}</small>{!item.readAt ? <button className="button button-outline small" onClick={() => markRead(item._id)}>Mark as read</button> : null}</div></Card>)}</div> : <Card><h3>You're all caught up</h3><p className="muted">New portfolio and platform updates will appear here.</p></Card>}
   </main>
@@ -1357,35 +1934,45 @@ export function AdminPage() {
   const [submissions, setSubmissions] = useState([])
   const [skillVerifications, setSkillVerifications] = useState([])
   const [skillReviewNotes, setSkillReviewNotes] = useState({})
+  const [duplicateCandidates, setDuplicateCandidates] = useState([])
+  const [duplicateReviewNotes, setDuplicateReviewNotes] = useState({})
+  const [onboardingQRs, setOnboardingQRs] = useState([])
+  const [onboardingDraft, setOnboardingDraft] = useState({ label: '', batchTag: '', expiresAt: '', isActive: true })
   const [rejectionReasons, setRejectionReasons] = useState({})
   const [selectedStudent, setSelectedStudent] = useState(null)
+  const [academicRecordDraft, setAcademicRecordDraft] = useState({ department: '', course: '', year: '', batch: '', semester: '' })
+  const [academicRecordBusy, setAcademicRecordBusy] = useState(false)
   const [config, setConfig] = useState(null)
   const [saved, setSaved] = useState('')
   const [search, setSearch] = useState('')
   const [error, setError] = useState('')
   const permissionNames = ['analytics:read', 'audit:read', 'content:manage', 'media:manage', 'platform:manage', 'portfolio:review', 'users:manage', 'users:read']
-  const can = (permission) => user?.role === 'owner' || user?.permissions === undefined || user?.permissions?.includes(permission)
+  const can = (permission) => user?.isPlatformOwner || user?.permissions === undefined || user?.permissions?.includes(permission)
   const [sortBy, sortOrder] = userSort.split('-')
   const userQuery = new URLSearchParams({ q: search, page: String(userPage), limit: '10', status: userStatus, sortBy, sortOrder })
   const load = () => Promise.all([
     can('analytics:read') ? api('/admin/overview') : Promise.resolve(null),
     can('users:read') ? api(`/admin/users?${userQuery}`) : Promise.resolve(null),
+    can('users:read') ? api('/admin/duplicate-students') : Promise.resolve(null),
     can('platform:manage') ? api('/admin/config') : Promise.resolve(null),
     can('portfolio:review') ? api('/admin/submissions') : Promise.resolve(null),
     can('portfolio:review') ? api('/admin/skill-verifications') : Promise.resolve(null),
     can('audit:read') ? api('/admin/activity') : Promise.resolve(null),
-    user?.role === 'owner' ? api('/admin/admins') : Promise.resolve(null),
-  ]).then(([stats, userList, configuration, reviewQueue, skillQueue, activityFeed, adminList]) => {
-    setOverview(stats?.stats || null)
+    user?.isPlatformOwner ? api('/admin/admins') : Promise.resolve(null),
+    can('users:read') ? api('/admin/onboarding-qr') : Promise.resolve(null),
+  ]).then(([stats, userList, duplicateQueue, configuration, reviewQueue, skillQueue, activityFeed, adminList, onboardingList]) => {
+    setOverview(stats ? stats.stats : null)
     if (userList) {
       setUsers(userList.users)
       setUserTotal(userList.total)
     }
+    if (duplicateQueue) setDuplicateCandidates(duplicateQueue.candidates)
     if (configuration) setConfig(configuration.config)
     if (reviewQueue) setSubmissions(reviewQueue.submissions)
     if (skillQueue) setSkillVerifications(skillQueue.items)
     if (activityFeed) setActivities(activityFeed.activities)
     if (adminList) setAdmins(adminList.admins)
+    if (onboardingList) setOnboardingQRs(onboardingList.onboardingQRs || [])
   }).catch((requestError) => setError(requestError.message))
   useEffect(() => { load() }, [search, userPage, userStatus, userSort])
   const saveConfig = async (event) => {
@@ -1397,6 +1984,42 @@ export function AdminPage() {
       setSaved('Platform settings saved and audit logged.')
     } catch (requestError) { setError(requestError.message) }
   }
+  const createOnboardingQR = async (event) => {
+    event.preventEvent?.()
+    event.preventDefault()
+    setError(''); setSaved('')
+    try {
+      await api('/admin/onboarding-qr', {
+        method: 'POST',
+        body: jsonBody({
+          label: onboardingDraft.label,
+          batchTag: onboardingDraft.batchTag,
+          expiresAt: onboardingDraft.expiresAt || null,
+          isActive: onboardingDraft.isActive,
+        }),
+      })
+      setOnboardingDraft({ label: '', batchTag: '', expiresAt: '', isActive: true })
+      setSaved('Onboarding QR created.')
+      await load()
+    } catch (requestError) {
+      setError(requestError.message)
+    }
+  }
+  const toggleOnboardingQR = async (qr) => {
+    try {
+      await api(`/admin/onboarding-qr/${qr._id}`, { method: 'PATCH', body: jsonBody({ isActive: !qr.isActive }) })
+      setSaved(`Onboarding QR ${qr.isActive ? 'deactivated' : 'activated'}.`)
+      await load()
+    } catch (requestError) { setError(requestError.message) }
+  }
+  const deleteOnboardingQR = async (qr) => {
+    if (!window.confirm(`Delete onboarding QR "${qr.label}"?`)) return
+    try {
+      await api(`/admin/onboarding-qr/${qr._id}`, { method: 'DELETE' })
+      setSaved('Onboarding QR deleted.')
+      await load()
+    } catch (requestError) { setError(requestError.message) }
+  }
   const toggle = async (user) => {
     try {
       await api(`/admin/users/${user._id}/status`, { method: 'PATCH', body: jsonBody({ isActive: !user.isActive }) })
@@ -1406,9 +2029,35 @@ export function AdminPage() {
   const viewStudent = async (user) => {
     setError('')
     try {
-      setSelectedStudent(await api(`/admin/users/${user._id}`))
+      const result = await api(`/admin/users/${user._id}`)
+      setSelectedStudent(result)
+      setAcademicRecordDraft({
+        department: result.academicRecord?.department || '',
+        course: result.academicRecord?.course || '',
+        year: result.academicRecord?.year || '',
+        batch: result.academicRecord?.batch || '',
+        semester: result.academicRecord?.semester || '',
+      })
     } catch (requestError) {
       setError(requestError.message)
+    }
+  }
+  const saveAcademicRecord = async (event) => {
+    event.preventDefault()
+    if (!selectedStudent) return
+    setAcademicRecordBusy(true)
+    setError(''); setSaved('')
+    try {
+      const result = await api(`/admin/users/${selectedStudent.student._id}/academic-record`, {
+        method: 'PUT',
+        body: jsonBody(academicRecordDraft),
+      })
+      setSelectedStudent((current) => ({ ...current, academicRecord: result.record }))
+      setSaved(`Academic record updated for ${selectedStudent.student.name}.`)
+    } catch (requestError) {
+      setError(requestError.message)
+    } finally {
+      setAcademicRecordBusy(false)
     }
   }
   const review = async (submission, decision) => {
@@ -1438,6 +2087,21 @@ export function AdminPage() {
     } catch (requestError) {
       setError(requestError.message)
     }
+    const reviewDuplicateCandidate = async (candidate, status) => {
+      try {
+        await api(`/admin/duplicate-students/${candidate._id}`, {
+          method: 'PATCH',
+          body: jsonBody({ status, notes: duplicateReviewNotes[candidate._id] || '' }),
+        })
+        setDuplicateReviewNotes((current) => ({ ...current, [candidate._id]: '' }))
+        setSaved(status === 'confirmed_duplicate'
+          ? 'Possible duplicate confirmed. Accounts were not merged.'
+          : 'Candidate marked as not a duplicate.')
+        await load()
+      } catch (requestError) {
+        setError(requestError.message)
+      }
+    }
   }
   const createAdmin = async (event) => {
     event.preventDefault()
@@ -1462,20 +2126,27 @@ export function AdminPage() {
       <div className="platform-admin-tools">
         {can('users:read') ? <label className="workspace-search"><SectionEmblem name="search" /><input type="search" aria-label="Search student accounts" placeholder="Search students..." value={search} onChange={(event) => { setSearch(event.target.value); setUserPage(1) }} /></label> : null}
         <Link className="workspace-icon-link" to="/dashboard/notifications" aria-label="Open notifications"><SectionEmblem name="notifications" /></Link>
-        <span className="workspace-owner"><span className="owner-avatar">{user?.name?.trim()?.[0]?.toUpperCase() || 'A'}</span><span><strong>{user?.name}</strong><small>{user?.role === 'owner' ? 'Owner' : 'Administrator'}</small></span></span>
+        <span className="workspace-owner"><span className="owner-avatar">{user?.name?.trim()?.[0]?.toUpperCase() || 'A'}</span><span><strong>{user?.name}</strong><small>{user?.isPlatformOwner ? 'Platform Administrator' : 'Administrator'}</small></span></span>
       </div>
     </div>
     <div className="admin-shell">
       <nav className="admin-rail" aria-label="Admin dashboard sections">
         <p className="eyebrow">WORKSPACE</p>
+        <Link to="/admin/control">Admin Control Center</Link>
+        <Link to="/admin/assessments"><SectionEmblem name="skills" />Assessments</Link>
+        <Link to="/admin/opportunities"><SectionEmblem name="career-preference" />Opportunities</Link>
+        <Link to="/admin/leaderboard"><SectionEmblem name="achievements" />Leaderboard</Link>
+        <Link to="/admin/verifications"><SectionEmblem name="certifications" />Verifications</Link>
         {[
           can('analytics:read') && ['#admin-overview', 'overview', 'Overview'],
           can('portfolio:review') && ['#admin-reviews', 'timeline', 'Review queue'],
           can('portfolio:review') && ['#admin-skill-verification', 'certifications', 'Skill evidence'],
           can('users:read') && ['#admin-people', 'about', 'Accounts'],
+          can('users:read') && ['#admin-onboarding', 'quick', 'Onboarding QR'],
+          can('users:read') && ['#admin-duplicate-review', 'search', 'Duplicate review'],
           can('audit:read') && ['#admin-activity', 'changelog', 'Activity'],
           can('platform:manage') && ['#admin-settings', 'skills', 'Settings'],
-          user?.role === 'owner' && ['#admin-access', 'certifications', 'Admin access'],
+          user?.isPlatformOwner && ['#admin-access', 'certifications', 'Admin access'],
         ].filter(Boolean).map(([href, emblem, label]) => <a key={href} href={href}><SectionEmblem name={emblem} />{label}</a>)}
       </nav>
       <div className="admin-main">
@@ -1495,19 +2166,89 @@ export function AdminPage() {
         <div className="review-actions"><button className="button small" onClick={() => reviewSkillEvidence(item, 'verified')}>Verify evidence</button><input aria-label={`Review note for ${item.skill}`} placeholder="Reason required to reject" value={skillReviewNotes[item.id] || ''} onChange={(event) => setSkillReviewNotes({ ...skillReviewNotes, [item.id]: event.target.value })} /><button className="button button-danger small" onClick={() => reviewSkillEvidence(item, 'rejected')}>Reject</button></div>
       </article>)}</div> : <p className="muted">No skill evidence is waiting for review.</p>}
     </Card> : null}
-    {can('users:read') ? <Card id="admin-people" className="admin-panel"><div className="card-heading"><div><p className="eyebrow">MEMBER DIRECTORY</p><h2>Student accounts</h2></div><span className="module-count">{userTotal} accounts</span></div><div className="member-table-tools"><label>Status<select value={userStatus} onChange={(event) => { setUserStatus(event.target.value); setUserPage(1) }}><option value="all">All accounts</option><option value="active">Active</option><option value="disabled">Disabled</option></select></label><label>Sort by<select value={userSort} onChange={(event) => { setUserSort(event.target.value); setUserPage(1) }}><option value="createdAt-desc">Newest first</option><option value="createdAt-asc">Oldest first</option><option value="name-asc">Name A–Z</option><option value="name-desc">Name Z–A</option></select></label></div><div className="table-wrap"><table><thead><tr><th>Name</th><th>Email</th><th>Joined</th><th>Account</th><th>Actions</th></tr></thead><tbody>{users.length ? users.map((student) => <tr key={student._id}><td>{student.name}</td><td>{student.email}</td><td>{new Date(student.createdAt).toLocaleDateString()}</td><td><span className={`status-pill ${student.isActive ? 'live' : ''}`}>{student.isActive ? 'Active' : 'Disabled'}</span></td><td><div className="actions"><button className="button button-outline small" onClick={() => viewStudent(student)}>View profile</button>{can('users:manage') ? <button className="button button-outline small" onClick={() => toggle(student)}>{student.isActive ? 'Disable' : 'Enable'}</button> : null}</div></td></tr>) : <tr><td colSpan="5">No student accounts match these filters.</td></tr>}</tbody></table></div><div className="table-pagination"><span>{userTotal ? `${(userPage - 1) * 10 + 1}–${Math.min(userPage * 10, userTotal)} of ${userTotal}` : 'No matching accounts'}</span><div><button className="button button-outline small" disabled={userPage <= 1} onClick={() => setUserPage((page) => page - 1)}>Previous</button><span>Page {userPage} of {Math.max(1, Math.ceil(userTotal / 10))}</span><button className="button button-outline small" disabled={userPage >= Math.ceil(userTotal / 10)} onClick={() => setUserPage((page) => page + 1)}>Next</button></div></div></Card> : null}
-    {selectedStudent ? <Card><div className="card-heading"><div><p className="eyebrow">STUDENT PROFILE</p><h2>{selectedStudent.student.name}</h2><p className="muted">{selectedStudent.student.email} · {selectedStudent.student.isActive ? 'Active' : 'Disabled'}</p></div><button className="button button-outline small" onClick={() => setSelectedStudent(null)}>Close</button></div><div className="form-grid"><p><strong>Headline:</strong> {selectedStudent.profile?.headline || '—'}</p><p><strong>College:</strong> {selectedStudent.profile?.college || '—'}</p><p><strong>Department:</strong> {selectedStudent.profile?.department || '—'}</p><p><strong>Portfolio review:</strong> {selectedStudent.profile?.approvalStatus || 'draft'}</p><p className="span-two"><strong>About:</strong> {selectedStudent.profile?.about || '—'}</p></div><h3>Portfolio items ({selectedStudent.items.length})</h3><div className="item-list">{selectedStudent.items.map((item) => <div className="card" key={item.id}><div className="card-heading"><strong>{item.payload.name || item.payload.title || item.payload.role || item.payload.institution || item.type}</strong><span className={item.isPublic ? 'status-pill live' : 'status-pill'}>{item.isPublic ? 'Public' : 'Private'}</span></div><p className="muted">{item.type}</p></div>)}</div></Card> : null}
+    {can('users:read') ? <Card id="admin-onboarding" className="admin-panel">
+      <div className="card-heading"><div><p className="eyebrow">STUDENT ONBOARDING</p><h2>Onboarding QR campaigns</h2></div></div>
+      <form className="form-grid" onSubmit={createOnboardingQR}>
+        <label>Campaign label<input required minLength="2" maxLength="120" value={onboardingDraft.label} onChange={(event) => setOnboardingDraft({ ...onboardingDraft, label: event.target.value })} placeholder="CSE 2026 Batch" /></label>
+        <label>Batch / branch tag<input maxLength="80" value={onboardingDraft.batchTag} onChange={(event) => setOnboardingDraft({ ...onboardingDraft, batchTag: event.target.value })} placeholder="CSE-A" /></label>
+        <label>Expiry date<input type="datetime-local" value={onboardingDraft.expiresAt} onChange={(event) => setOnboardingDraft({ ...onboardingDraft, expiresAt: event.target.value })} /></label>
+        <label className="check">Active<input type="checkbox" checked={onboardingDraft.isActive} onChange={(event) => setOnboardingDraft({ ...onboardingDraft, isActive: event.target.checked })} /></label>
+        <button className="button" type="submit">Generate onboarding QR</button>
+      </form>
+      {onboardingQRs.length ? <div className="review-list">{onboardingQRs.map((qr) => {
+        const joinUrl = `${(import.meta.env.VITE_PORTFOLIO_URL || window.location.origin).replace(/\/$/, '')}/join/${qr.code}`
+        return <article className="review-item" key={qr._id}>
+          <div><h3>{qr.label}</h3><p className="muted">{qr.batchTag || 'No batch tag'} · {qr.scanCount || 0} scans · {qr.registeredCount || 0} registrations</p><p className="muted">{joinUrl}</p><small className={qr.isActive ? 'notice' : 'muted'}>{qr.isActive ? 'Active' : 'Inactive'}{qr.expiresAt ? ` · expires ${new Date(qr.expiresAt).toLocaleString()}` : ''}</small></div>
+          <div className="review-actions">
+            <PortfolioQRCode compact filename={`${qr.code}-onboarding`} url={joinUrl} triggerLabel="View QR" />
+            <button type="button" className="button button-outline small" onClick={() => navigator.clipboard?.writeText(joinUrl)}>Copy link</button>
+            <button type="button" className="button button-outline small" onClick={() => toggleOnboardingQR(qr)}>{qr.isActive ? 'Deactivate' : 'Activate'}</button>
+            <button type="button" className="button button-danger small" onClick={() => deleteOnboardingQR(qr)}>Delete</button>
+          </div>
+        </article>
+      })}</div> : <p className="muted">No onboarding QR campaigns have been created.</p>}
+    </Card> : null}
+    {can('users:read') ? <Card id="admin-people" className="admin-panel">
+      <div className="card-heading"><div><p className="eyebrow">MEMBER DIRECTORY</p><h2>Student accounts</h2></div><span className="module-count">{userTotal} accounts</span></div>
+      <div className="member-table-tools">
+        <label>Status<select value={userStatus} onChange={(event) => { setUserStatus(event.target.value); setUserPage(1) }}><option value="all">All accounts</option><option value="active">Active</option><option value="disabled">Disabled</option></select></label>
+        <label>Sort by<select value={userSort} onChange={(event) => { setUserSort(event.target.value); setUserPage(1) }}><option value="createdAt-desc">Newest first</option><option value="createdAt-asc">Oldest first</option><option value="name-asc">Name A–Z</option><option value="name-desc">Name Z–A</option></select></label>
+      </div>
+      <div className="table-wrap"><table>
+        <thead><tr><th>Name</th><th>Email</th><th>Joined</th><th>Account</th><th>QR Code</th><th>Actions</th></tr></thead>
+        <tbody>{users.length ? users.map((student) => <tr key={student._id}>
+          <td>{student.name}</td><td>{student.email}</td><td>{new Date(student.createdAt).toLocaleDateString()}</td>
+          <td><span className={`status-pill ${student.isActive ? 'live' : ''}`}>{student.isActive ? 'Active' : 'Disabled'}</span></td>
+          <td>{student.publicPortfolioSlug
+            ?             <PortfolioQRCode
+              compact
+              filename={`${student.publicPortfolioSlug}-portfolio`}
+              url={`/portfolio/${encodeURIComponent(student.publicPortfolioSlug)}`}
+              triggerLabel="Generate QR Code"
+            />
+            : <span className="status-pill">Not public</span>}
+          </td>
+          <td><div className="actions"><button className="button button-outline small" onClick={() => viewStudent(student)}>View profile</button>{can('users:manage') ? <button className="button button-outline small" onClick={() => toggle(student)}>{student.isActive ? 'Disable' : 'Enable'}</button> : null}</div></td>
+        </tr>) : <tr><td colSpan="6">No student accounts match these filters.</td></tr>}</tbody>
+      </table></div>
+      <div className="table-pagination"><span>{userTotal ? `${(userPage - 1) * 10 + 1}–${Math.min(userPage * 10, userTotal)} of ${userTotal}` : 'No matching accounts'}</span><div><button className="button button-outline small" disabled={userPage <= 1} onClick={() => setUserPage((page) => page - 1)}>Previous</button><span>Page {userPage} of {Math.max(1, Math.ceil(userTotal / 10))}</span><button className="button button-outline small" disabled={userPage >= Math.ceil(userTotal / 10)} onClick={() => setUserPage((page) => page + 1)}>Next</button></div></div>
+    </Card> : null}
+    {can('users:read') ? <Card id="admin-duplicate-review" className="admin-panel">
+      <div className="card-heading"><div><p className="eyebrow">ACCOUNT QUALITY</p><h2>Possible duplicate students ({duplicateCandidates.length})</h2></div><button className="button button-outline small" onClick={() => load()}>Refresh</button></div>
+      {duplicateCandidates.length ? <div className="review-list">{duplicateCandidates.map((candidate) => <article className="review-item" key={candidate._id}>
+        <div><h3>Matching student names</h3><div className="form-grid">{candidate.studentIds.map((student) => <p key={student._id}><strong>{student.name}</strong><br />{student.email}<br /><small className="muted">Joined {new Date(student.createdAt).toLocaleDateString()}</small></p>)}</div><p className="muted">Registration matched normalized names. Review both accounts before deciding; no account is merged automatically.</p></div>
+        <div className="review-actions"><input aria-label="Duplicate review note" maxLength="500" placeholder="Optional review note" value={duplicateReviewNotes[candidate._id] || ''} onChange={(event) => setDuplicateReviewNotes((current) => ({ ...current, [candidate._id]: event.target.value }))} />{can('users:manage') ? <><button className="button small" onClick={() => reviewDuplicateCandidate(candidate, 'confirmed_duplicate')}>Confirm possible duplicate</button><button className="button button-outline small" onClick={() => reviewDuplicateCandidate(candidate, 'not_duplicate')}>Not a duplicate</button></> : null}</div>
+      </article>)}</div> : <p className="muted">No possible duplicate registrations are waiting for review.</p>}
+    </Card> : null}
+    {selectedStudent ? <Card>
+      <div className="card-heading"><div><p className="eyebrow">STUDENT PROFILE</p><h2>{selectedStudent.student.name}</h2><p className="muted">{selectedStudent.student.email} · {selectedStudent.student.isActive ? 'Active' : 'Disabled'}</p></div><button className="button button-outline small" onClick={() => setSelectedStudent(null)}>Close</button></div>
+      <div className="form-grid"><p><strong>Headline:</strong> {selectedStudent.profile?.headline || '—'}</p><p><strong>College:</strong> {selectedStudent.profile?.college || '—'}</p><p><strong>Department:</strong> {selectedStudent.profile?.department || '—'}</p><p><strong>Portfolio review:</strong> {selectedStudent.profile?.approvalStatus || 'draft'}</p><p className="span-two"><strong>About:</strong> {selectedStudent.profile?.about || '—'}</p></div>
+      <form className="form-stack academic-record-editor" onSubmit={saveAcademicRecord}>
+        <div><p className="eyebrow">ACADEMIC RECORD</p><h3>Enrollment assignment</h3></div>
+        <div className="form-grid">
+          {[
+            ['department', 'Department', 150],
+            ['course', 'Course', 150],
+            ['year', 'Year', 50],
+            ['batch', 'Batch', 80],
+            ['semester', 'Semester', 50],
+          ].map(([field, label, maxLength]) => <label key={field}>{label}<input maxLength={maxLength} value={academicRecordDraft[field]} onChange={(event) => setAcademicRecordDraft((current) => ({ ...current, [field]: event.target.value }))} readOnly={!can('users:manage')} /></label>)}
+        </div>
+        {can('users:manage') ? <button className="button" disabled={academicRecordBusy}>{academicRecordBusy ? 'Saving…' : 'Save academic record'}</button> : null}
+      </form>
+      <h3>Portfolio items ({selectedStudent.items.length})</h3><div className="item-list">{selectedStudent.items.map((item) => <div className="card" key={item.id}><div className="card-heading"><strong>{item.payload.name || item.payload.title || item.payload.role || item.payload.institution || item.type}</strong><span className={item.isPublic ? 'status-pill live' : 'status-pill'}>{item.isPublic ? 'Public' : 'Private'}</span></div><p className="muted">{item.type}</p></div>)}</div>
+    </Card> : null}
     {can('audit:read') ? <Card id="admin-activity" className="admin-panel"><div className="card-heading"><div><p className="eyebrow"><SectionEmblem name="changelog" />AUDIT TRAIL</p><h2>Recent administrator activity</h2></div><span className="status-pill live">MongoDB · latest 12</span></div>{activities.length ? <div className="activity-feed">{activities.map((activity) => <article className="activity-entry" key={activity.id}><SectionEmblem name="changelog" /><div><strong>{activity.actor}</strong><p className="muted">{activity.action.replace(/_/g, ' ')}</p></div><time>{new Date(activity.createdAt).toLocaleString()}</time></article>)}</div> : <p className="muted">No administrator activity has been recorded yet.</p>}</Card> : null}
     {config && can('platform:manage') ? <Card id="admin-settings" className="admin-config admin-panel"><p className="eyebrow">PLATFORM CONFIGURATION</p><h2>Manage categories and sections</h2><p className="muted">Changes are validated on the server and recorded in the audit log. Enter one value per line.</p>
       <form className="form-stack" onSubmit={saveConfig}>
         <div className="config-grid">{Object.entries(config.categories || {}).map(([category, values]) => <label key={category}>{category[0].toUpperCase() + category.slice(1)} categories<textarea rows="5" value={(values || []).join('\n')} onChange={(event) => setConfig({ ...config, categories: { ...config.categories, [category]: event.target.value.split(/\r?\n/).map((value) => value.trim()).filter(Boolean) } })} /></label>)}</div>
         <label>Portfolio section keys<textarea rows="4" value={(config.sections || []).join('\n')} onChange={(event) => setConfig({ ...config, sections: event.target.value.split(/\r?\n/).map((value) => value.trim()).filter(Boolean) })} /><small>Keys use lowercase letters, digits, and hyphens.</small></label>
         <label>Platform announcements<textarea rows="3" value={(config.announcements || []).join('\n')} onChange={(event) => setConfig({ ...config, announcements: event.target.value.split(/\r?\n/).map((value) => value.trim()).filter(Boolean) })} /></label>
-        <div className="feature-options"><strong>Feature availability</strong>{['ai-resume-analysis', 'portfolio-suggestions', 'analytics', 'collaboration', 'recruiter-accounts', 'job-listings', 'application-tracking', 'custom-domains', 'social-integrations'].map((feature) => <label className="check" key={feature}><input type="checkbox" checked={Boolean(config.featureFlags?.[feature])} onChange={(event) => setConfig({ ...config, featureFlags: { ...(config.featureFlags || {}), [feature]: event.target.checked } })} />{feature.replace(/-/g, ' ')}</label>)}</div>
+        <div className="feature-options"><strong>Feature availability</strong>{['ai-resume-analysis', 'portfolio-suggestions', 'collaboration', 'recruiter-accounts', 'job-listings', 'application-tracking', 'custom-domains', 'social-integrations'].map((feature) => <label className="check" key={feature}><input type="checkbox" checked={Boolean(config.featureFlags?.[feature])} onChange={(event) => setConfig({ ...config, featureFlags: { ...(config.featureFlags || {}), [feature]: event.target.checked } })} />{feature.replace(/-/g, ' ')}</label>)}</div>
         <div className="actions"><button className="button">Save platform configuration</button><Notice>{saved}</Notice></div>
       </form>
     </Card> : null}
-    {user?.role === 'owner' ? <Card id="admin-access" className="admin-panel"><p className="eyebrow"><SectionEmblem name="certifications" />OWNER CONTROL</p><h2>Admin access & permissions</h2><p className="muted">Grant each administrator only the modules they need. Permission changes are audit logged.</p>
+    {user?.isPlatformOwner ? <Card id="admin-access" className="admin-panel"><p className="eyebrow"><SectionEmblem name="certifications" />PLATFORM ADMIN CONTROL</p><h2>Admin access & permissions</h2><p className="muted">Grant each administrator only the modules they need. Permission changes are audit logged.</p>
       <form className="form-stack owner-admin-form" onSubmit={createAdmin}>
         <div className="form-grid"><label>Admin name<input required minLength="2" maxLength="120" value={newAdmin.name} onChange={(event) => setNewAdmin({ ...newAdmin, name: event.target.value })} /></label><label>Admin email<input required type="email" value={newAdmin.email} onChange={(event) => setNewAdmin({ ...newAdmin, email: event.target.value })} /></label><label className="span-two">Temporary password<input required type="password" minLength="12" maxLength="128" value={newAdmin.password} onChange={(event) => setNewAdmin({ ...newAdmin, password: event.target.value })} /><small>At least 12 characters. Share securely and require a password change through normal account recovery.</small></label></div>
         <div className="permission-grid">{permissionNames.map((permission) => <label className="check" key={permission}><input type="checkbox" checked={newAdmin.permissions.includes(permission)} onChange={(event) => setNewAdmin({ ...newAdmin, permissions: event.target.checked ? [...newAdmin.permissions, permission] : newAdmin.permissions.filter((item) => item !== permission) })} />{permission.replace(/:/g, ' · ').replace(/-/g, ' ')}</label>)}</div>

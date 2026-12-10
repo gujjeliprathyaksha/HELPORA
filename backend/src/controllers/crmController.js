@@ -2,6 +2,7 @@ const ContactMessage = require('../models/ContactMessage');
 const Notification = require('../models/Notification');
 const StudentProfile = require('../models/StudentProfile');
 const User = require('../models/User');
+const { workspaceOwnerFilter } = require('../utils/workspace');
 
 function escapeRegex(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -12,7 +13,7 @@ async function submitContact(req, res) {
     slug: req.params.slug,
     isPublished: true,
     approvalStatus: 'approved',
-  }).select('_id userId slug').lean();
+  }).select('_id userId slug workspaceId').lean();
   if (!profile) return res.status(404).json({ message: 'Published portfolio not found' });
 
   const owner = await User.findOne({ _id: profile.userId, role: 'student', isActive: true })
@@ -22,6 +23,7 @@ async function submitContact(req, res) {
   const submittedAt = new Date();
   const contact = await ContactMessage.create({
     ownerId: owner._id,
+    ...(profile.workspaceId ? { workspaceId: profile.workspaceId } : {}),
     profileId: profile._id,
     profileSlug: profile.slug,
     senderName: req.body.name,
@@ -33,6 +35,7 @@ async function submitContact(req, res) {
 
   await Notification.create({
     userId: owner._id,
+    ...(profile.workspaceId ? { workspaceId: profile.workspaceId } : {}),
     recipientRole: 'student',
     relatedId: contact._id,
     type: 'contact_message',
@@ -45,7 +48,7 @@ async function submitContact(req, res) {
 }
 
 async function getOwnProfile(userId) {
-  return StudentProfile.findOne({ userId }).select('_id').lean();
+  return StudentProfile.findOne({ userId }).select('_id workspaceId').lean();
 }
 
 async function listMessages(req, res) {
@@ -53,7 +56,7 @@ async function listMessages(req, res) {
   if (!profile) return res.status(404).json({ message: 'Student profile not found' });
 
   const { q, status, priority, page, limit, sortBy, sortOrder } = req.query;
-  const filter = { ownerId: req.user._id, profileId: profile._id };
+  const filter = { ...workspaceOwnerFilter(req.user, 'ownerId'), profileId: profile._id };
   if (status !== 'all') filter.status = status;
   if (priority !== 'all') filter.priority = priority;
   if (q) {
@@ -79,6 +82,7 @@ async function updateMessage(req, res) {
   const message = await ContactMessage.findOne({
     _id: req.params.id,
     ownerId: req.user._id,
+    ...(req.user.workspaceId ? { workspaceId: req.user.workspaceId } : {}),
     profileId: profile._id,
   });
   if (!message) return res.status(404).json({ message: 'Contact message not found' });

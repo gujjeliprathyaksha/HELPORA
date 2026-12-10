@@ -19,6 +19,7 @@ const activitySchema = new mongoose.Schema({
 
 const contactMessageSchema = new mongoose.Schema({
   ownerId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+  workspaceId: { type: mongoose.Schema.Types.ObjectId, ref: 'Workspace', default: null, index: true },
   profileId: { type: mongoose.Schema.Types.ObjectId, ref: 'StudentProfile', required: true },
   profileSlug: { type: String, required: true, trim: true, lowercase: true, maxlength: 60 },
   senderName: { type: String, required: true, trim: true, maxlength: 120 },

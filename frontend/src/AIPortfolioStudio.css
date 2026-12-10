@@ -1,0 +1,24 @@
+.ai-studio-page{display:grid;gap:18px}
+.ai-studio-page>.section-title{margin-bottom:0}
+.ai-studio-usage,.ai-studio-help{margin:0;color:var(--muted);font-size:12px}
+.ai-studio-tool-picker{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.ai-studio-tool{display:grid;min-height:84px;gap:7px;padding:15px;text-align:left;border:1px solid var(--line);border-radius:14px;background:var(--surface);color:var(--ink);cursor:pointer;transition:border-color .18s,transform .18s,box-shadow .18s}
+.ai-studio-tool:hover{transform:translateY(-2px);border-color:var(--turquoise-light);box-shadow:0 10px 24px rgba(7,63,67,.08)}
+.ai-studio-tool.is-selected{border-color:var(--turquoise);background:var(--surface);box-shadow:inset 0 0 0 1px var(--accent-focus)}
+.ai-studio-tool span{font-size:13px;font-weight:750}
+.ai-studio-tool small{color:var(--muted);font-size:11px;line-height:1.45}
+.ai-studio-workspace{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;align-items:start}
+.ai-studio-editor,.ai-studio-review{display:grid;gap:13px;padding:20px;border:1px solid var(--line);border-radius:18px;background:var(--surface);box-shadow:var(--shadow-soft)}
+.ai-studio-section-heading{display:flex;align-items:center;justify-content:space-between}
+.ai-studio-section-heading .eyebrow,.ai-studio-review>.eyebrow{margin:0 0 4px;color:var(--accent-strong);font-size:9px}
+.ai-studio-section-heading h2,.ai-studio-review h2{margin:0;color:var(--ink);font-size:19px}
+.ai-studio-context{display:grid;gap:12px}
+.ai-studio-field{display:grid;gap:6px;color:var(--muted);font-size:11px;font-weight:650}
+.ai-studio-field textarea,.ai-studio-field select{width:100%;padding:11px 12px;border:1px solid var(--line);border-radius:10px;background:var(--surface);color:var(--ink);font:400 12px Inter,sans-serif;line-height:1.5;resize:vertical}
+.ai-studio-field textarea:focus,.ai-studio-field select:focus{outline:2px solid var(--accent-focus);border-color:var(--teal)}
+.ai-studio-review .ai-studio-field textarea{min-height:245px}
+.ai-studio-actions{display:flex;flex-wrap:wrap;gap:9px}
+.ai-studio-actions .button{font-size:12px}
+@media(max-width:850px){.ai-studio-tool-picker{grid-template-columns:repeat(2,minmax(0,1fr))}.ai-studio-workspace{grid-template-columns:1fr}}
+@media(max-width:520px){.ai-studio-tool-picker{grid-template-columns:1fr 1fr;gap:7px}.ai-studio-tool{min-height:94px;padding:11px}.ai-studio-tool span{font-size:12px}.ai-studio-editor,.ai-studio-review{padding:15px}.ai-studio-actions .button{flex:1}}
+@media(prefers-reduced-motion:reduce){.ai-studio-tool{transition:none}.ai-studio-tool:hover{transform:none}}

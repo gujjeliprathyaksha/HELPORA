@@ -2,8 +2,8 @@ const Notification = require('../models/Notification');
 
 function recipientFilter(user) {
   return user.role === 'admin'
-    ? { recipientRole: 'admin', userId: null }
-    : { recipientRole: 'student', userId: user.id };
+    ? { recipientRole: 'admin', $or: [{ userId: user.id }, { userId: null }] }
+    : { recipientRole: 'student', userId: user.id, ...(user.workspaceId ? { workspaceId: user.workspaceId } : {}) };
 }
 
 async function list(req, res) {
@@ -25,4 +25,13 @@ async function markRead(req, res) {
   return res.json({ notification });
 }
 
-module.exports = { list, markRead };
+async function markAllRead(req, res) {
+  const filter = recipientFilter(req.user);
+  const result = await Notification.updateMany(
+    { ...filter, readAt: null },
+    { $set: { readAt: new Date() } },
+  );
+  return res.json({ updated: result.modifiedCount || 0 });
+}
+
+module.exports = { list, markRead, markAllRead };

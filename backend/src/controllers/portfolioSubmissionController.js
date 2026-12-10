@@ -2,16 +2,20 @@ const StudentProfile = require('../models/StudentProfile');
 const PortfolioItem = require('../models/PortfolioItem');
 const PortfolioSubmission = require('../models/PortfolioSubmission');
 const Notification = require('../models/Notification');
+const { notifyAdminsSafely } = require('../services/adminNotificationService');
 const AuditLog = require('../models/AuditLog');
 const User = require('../models/User');
+const { workspaceFields, workspaceOwnerFilter } = require('../utils/workspace');
 
 async function submit(req, res) {
-  const profile = await StudentProfile.findOne({ userId: req.user.id });
+  const ownerFilter = workspaceOwnerFilter(req.user);
+  const tenantFields = workspaceFields(req.user);
+  const profile = await StudentProfile.findOne(ownerFilter);
   if (!profile) return res.status(404).json({ message: 'Student profile not found' });
   if (!profile.headline.trim() || !profile.about.trim()) {
     return res.status(400).json({ message: 'Add a professional headline and about section before submitting for review' });
   }
-  const publicItemCount = await PortfolioItem.countDocuments({ userId: req.user.id, isPublic: true });
+  const publicItemCount = await PortfolioItem.countDocuments({ ...ownerFilter, isPublic: true });
   if (!publicItemCount) return res.status(400).json({ message: 'Add at least one public portfolio item before submitting' });
   if (profile.approvalStatus === 'pending') {
     return res.status(409).json({ message: 'Your portfolio is already awaiting review' });
@@ -22,6 +26,7 @@ async function submit(req, res) {
   try {
     submission = await PortfolioSubmission.create({
       userId: req.user.id,
+      ...tenantFields,
       profileId: profile.id,
       status: 'pending',
       submittedAt,
@@ -36,6 +41,7 @@ async function submit(req, res) {
     });
     await Notification.insertMany([{
       userId: req.user.id,
+      ...tenantFields,
       relatedId: submission.id,
       recipientRole: 'student',
       type: 'portfolio_submitted',
@@ -55,7 +61,7 @@ async function submit(req, res) {
       await Promise.all([
         PortfolioSubmission.deleteOne({ _id: submission.id, status: 'pending' }),
         StudentProfile.updateOne(
-          { _id: profile.id, userId: req.user.id, approvalStatus: 'pending', submittedAt },
+          { _id: profile.id, userId: req.user.id, ...tenantFields, approvalStatus: 'pending', submittedAt },
           { $set: { approvalStatus: 'draft', rejectionReason: '', submittedAt: null, isPublished: false } },
         ),
         Notification.deleteMany({ relatedId: submission.id }),
@@ -67,7 +73,7 @@ async function submit(req, res) {
 }
 
 async function history(req, res) {
-  const submissions = await PortfolioSubmission.find({ userId: req.user.id })
+  const submissions = await PortfolioSubmission.find(workspaceOwnerFilter(req.user))
     .sort({ submittedAt: -1 })
     .limit(50)
     .lean();
@@ -145,6 +151,7 @@ async function review(req, res) {
   await Promise.all([
     Notification.create({
       userId: submission.userId,
+      ...(submission.workspaceId ? { workspaceId: submission.workspaceId } : {}),
       relatedId: submission.id,
       recipientRole: 'student',
       type: approved ? 'portfolio_approved' : 'portfolio_rejected',
@@ -159,9 +166,16 @@ async function review(req, res) {
       action: `portfolio_${decision}`,
       targetId: submission.userId,
       details: { submissionId: submission.id, reason: profileUpdate.rejectionReason },
-      ip: req.ip,
     }),
   ]);
+  await notifyAdminsSafely({
+    type: `portfolio_${decision}`,
+    title: approved ? 'Portfolio approved' : 'Portfolio rejected',
+    message: `${student.name}'s portfolio was ${decision}.`,
+    link: '/admin',
+    severity: approved ? 'info' : 'warning',
+    excludeUserId: req.user.id,
+  });
   return res.json({ submission, profile: { slug: profile.slug, approvalStatus: profile.approvalStatus } });
 }
 

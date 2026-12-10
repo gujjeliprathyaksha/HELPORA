@@ -9,7 +9,7 @@ async function main() {
   }
   if (ADMIN_PASSWORD.length < 12) throw new Error('ADMIN_PASSWORD must contain at least 12 characters');
   await mongoose.connect(MONGODB_URI);
-  const existing = await User.findOne({ role: 'admin' });
+  const existing = await User.findOne({ role: 'admin', isPlatformOwner: { $ne: true } });
   if (existing) throw new Error('An admin already exists; refusing to create another admin through this command');
   await User.create({ name: ADMIN_NAME, email: ADMIN_EMAIL, password: ADMIN_PASSWORD, role: 'admin' });
   console.log('Initial Helpora admin account created.');

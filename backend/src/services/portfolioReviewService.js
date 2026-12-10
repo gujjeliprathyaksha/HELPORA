@@ -2,8 +2,9 @@ const StudentProfile = require('../models/StudentProfile');
 const PortfolioSubmission = require('../models/PortfolioSubmission');
 const Notification = require('../models/Notification');
 
-async function moveToDraftAfterChange(userId, message) {
-  const profile = await StudentProfile.findOne({ userId });
+async function moveToDraftAfterChange(userId, message, workspaceId) {
+  const tenantFilter = workspaceId ? { workspaceId } : {};
+  const profile = await StudentProfile.findOne({ userId, ...tenantFilter });
   if (!profile) return;
   const needsReview = profile.approvalStatus === 'approved' || profile.approvalStatus === 'pending';
   profile.approvalStatus = 'draft';
@@ -14,7 +15,7 @@ async function moveToDraftAfterChange(userId, message) {
 
   await Promise.all([
     PortfolioSubmission.updateMany(
-      { userId, status: 'pending' },
+      { userId, ...tenantFilter, status: 'pending' },
       {
         $set: {
           status: 'withdrawn',
@@ -25,6 +26,7 @@ async function moveToDraftAfterChange(userId, message) {
     ),
     Notification.create({
       userId,
+      ...tenantFilter,
       recipientRole: 'student',
       type: 'portfolio_changes_require_review',
       title: 'Portfolio changes saved',

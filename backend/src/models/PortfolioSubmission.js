@@ -2,6 +2,7 @@ const mongoose = require('mongoose');
 
 const portfolioSubmissionSchema = new mongoose.Schema({
   userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+  workspaceId: { type: mongoose.Schema.Types.ObjectId, ref: 'Workspace', default: null, index: true },
   profileId: { type: mongoose.Schema.Types.ObjectId, ref: 'StudentProfile', required: true },
   status: { type: String, enum: ['pending', 'approved', 'rejected', 'withdrawn'], required: true, index: true },
   rejectionReason: { type: String, default: '', maxlength: 500 },

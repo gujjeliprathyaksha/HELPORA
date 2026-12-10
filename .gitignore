@@ -6,3 +6,6 @@ backend/coverage/
 backend/uploads/
 *.log
 .DS_Store
+frontend/.env
+frontend/.env.*
+!frontend/.env.example

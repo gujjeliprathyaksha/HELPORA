@@ -1,6 +1,32 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom'
 import { useAuth } from './auth.jsx'
+import { api } from './api.js'
+
+const motionRevealSelector = [
+  'main > section',
+  'main > article',
+  '.card',
+  '.control-panel',
+  '.control-stat',
+  '.landing-feature-card',
+  '.landing-student-card',
+  '.landing-step',
+  '.landing-empty-state',
+  '.landing-cta__inner',
+  '.resource-card',
+  '.student-stat-card',
+  '.student-section-card',
+  '.student-quick-action',
+  '.student-project-card',
+  '.student-welcome',
+  '.student-empty-state',
+  '.workspace-heading',
+  '.admin-hero',
+  '.control-header',
+  '.talent-section',
+  '.talent-card',
+].join(', ')
 
 const emblemShapes = {
   about: <><circle cx="24" cy="24" r="15" /><path d="M17 29c1.8-3.1 4.1-4.7 7-4.7s5.2 1.6 7 4.7M19 19a5 5 0 1 1 10 0" /></>,
@@ -37,57 +63,247 @@ export function SectionEmblem({ name, className = '' }) {
   </span>
 }
 
+export function AppLogo({ compact = false }) {
+  return (
+    <span className={`app-logo${compact ? ' app-logo--compact' : ''}`} aria-label="Students Portfolio">
+      <span className="app-logo__icon" aria-hidden="true">
+        <svg viewBox="0 0 32 32" fill="none">
+          <rect x="5" y="4" width="22" height="24" rx="5" stroke="currentColor" strokeWidth="2" />
+          <circle cx="16" cy="12" r="3.5" stroke="currentColor" strokeWidth="2" />
+          <path d="M10.5 21c.8-2.8 2.7-4.2 5.5-4.2s4.7 1.4 5.5 4.2" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+          <path d="m23.5 7.5 3-3" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+        </svg>
+      </span>
+      {!compact ? <span className="app-logo__text">Students <strong>Portfolio</strong></span> : null}
+    </span>
+  )
+}
+
 export function Layout({ children }) {
   const { user, logout } = useAuth()
   const navigate = useNavigate()
   const { pathname } = useLocation()
   const isHomePage = pathname === '/'
+  const isPublicLandingPage = isHomePage && (!user || !['student', 'admin'].includes(user.role))
+  const isAuthPage = ['/login', '/admin/login', '/register', '/forgot-password', '/reset-password'].includes(pathname)
   const isDiscoveryPage = pathname === '/discover'
   const isPublicPortfolioPage = /^\/(portfolio|u)\//.test(pathname)
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
-  useEffect(() => setMobileMenuOpen(false), [pathname])
-  const signOut = () => {
-    logout()
+  const [moreOpen, setMoreOpen] = useState(false)
+  const [adminUnreadCount, setAdminUnreadCount] = useState(0)
+  const headerRef = useRef(null)
+  const routeStageRef = useRef(null)
+  const mobileToggleRef = useRef(null)
+  const moreToggleRef = useRef(null)
+  useEffect(() => {
+    setMobileMenuOpen(false)
+    setMoreOpen(false)
+  }, [pathname])
+  useLayoutEffect(() => {
+    const routeStage = routeStageRef.current
+    if (
+      !routeStage
+      || routeStage.querySelector('.public-portfolio')
+      || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+      || typeof IntersectionObserver === 'undefined'
+      || typeof MutationObserver === 'undefined'
+    ) return undefined
+
+    const observedTargets = new WeakSet()
+    const intersectionObserver = new IntersectionObserver((entries) => {
+      entries.forEach((entry) => {
+        if (!entry.isIntersecting) return
+        entry.target.classList.add('is-revealed')
+        intersectionObserver.unobserve(entry.target)
+      })
+    }, { threshold: 0.08, rootMargin: '0px 0px -6% 0px' })
+
+    const registerTargets = (node) => {
+      if (node.nodeType !== 1) return
+      const targets = []
+      if (node.matches(motionRevealSelector)) targets.push(node)
+      targets.push(...node.querySelectorAll(motionRevealSelector))
+      targets.forEach((target) => {
+        if (observedTargets.has(target) || target.closest('.public-portfolio')) return
+        observedTargets.add(target)
+        target.classList.add('motion-reveal')
+        const siblings = Array.from(target.parentElement?.children || [])
+          .filter((sibling) => sibling.matches(motionRevealSelector))
+        target.style.setProperty('--motion-stagger', `${Math.min(siblings.indexOf(target), 5) * 55}ms`)
+        intersectionObserver.observe(target)
+      })
+    }
+
+    routeStage.classList.add('motion-ready')
+    registerTargets(routeStage)
+    const mutationObserver = new MutationObserver((records) => {
+      records.forEach((record) => record.addedNodes.forEach(registerTargets))
+    })
+    mutationObserver.observe(routeStage, { childList: true, subtree: true })
+
+    return () => {
+      mutationObserver.disconnect()
+      intersectionObserver.disconnect()
+      routeStage.classList.remove('motion-ready')
+      routeStage.querySelectorAll('.motion-reveal').forEach((target) => {
+        target.classList.remove('motion-reveal', 'is-revealed')
+        target.style.removeProperty('--motion-stagger')
+      })
+    }
+  }, [pathname])
+  useEffect(() => {
+    if (!mobileMenuOpen && !moreOpen) return undefined
+    const handlePointerDown = (event) => {
+      if (!headerRef.current?.contains(event.target)) {
+        setMobileMenuOpen(false)
+        setMoreOpen(false)
+      }
+    }
+    const handleKeyDown = (event) => {
+      if (event.key !== 'Escape') return
+      if (moreOpen) {
+        setMoreOpen(false)
+        moreToggleRef.current?.focus()
+        return
+      }
+      setMobileMenuOpen(false)
+      setMoreOpen(false)
+      mobileToggleRef.current?.focus()
+    }
+    document.addEventListener('pointerdown', handlePointerDown)
+    document.addEventListener('keydown', handleKeyDown)
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown)
+      document.removeEventListener('keydown', handleKeyDown)
+    }
+  }, [mobileMenuOpen, moreOpen])
+  useEffect(() => {
+    const canReadNotifications = user?.role === 'admin'
+      && (user.isPlatformOwner || user.permissions === undefined || user.permissions.includes('audit:read'))
+    if (!canReadNotifications) {
+      setAdminUnreadCount(0)
+      return undefined
+    }
+    let active = true
+    const loadUnreadCount = () => api('/admin/control/notifications?limit=1')
+      .then((result) => { if (active) setAdminUnreadCount(result.unreadCount) })
+      .catch((error) => console.error('Unable to load admin notification count', error))
+    loadUnreadCount()
+    const timer = setInterval(loadUnreadCount, 30000)
+    return () => {
+      active = false
+      clearInterval(timer)
+    }
+  }, [user])
+  const signOut = async () => {
+    await logout()
     navigate('/')
   }
+  const studentPrimaryLinks = [
+    { to: '/', label: 'Home', end: true },
+    { to: '/dashboard/studio', label: 'Portfolio' },
+    { to: '/dashboard/project', label: 'Projects', end: true },
+    { to: '/dashboard', label: 'Dashboard', end: true },
+  ]
+  const studentMoreLinks = [
+    { to: '/discover', label: 'Discover' },
+    { to: '/ai-studio', label: 'AI Portfolio Studio' },
+    { to: '/dashboard/crm', label: 'Contact CRM' },
+    { to: '/dashboard/notifications', label: 'Updates' },
+    { to: '/dashboard/opportunities', label: 'Opportunities' },
+    { to: '/dashboard/leaderboard', label: 'Leaderboard' },
+    { to: '/dashboard/assessments', label: 'Assessments' },
+  ]
+  const adminPrimaryLinks = [
+    { to: '/', label: 'Home', end: true },
+    { to: '/admin', label: 'Dashboard', end: true },
+  ]
+  const adminMoreLinks = [
+    { to: '/discover', label: 'Discover' },
+    { to: '/admin/control', label: 'Control room' },
+    { to: '/admin/control/notifications', label: 'Updates' },
+    { to: '/admin/opportunities', label: 'Opportunities' },
+    { to: '/admin/leaderboard', label: 'Leaderboard' },
+    { to: '/admin/assessments', label: 'Assessments' },
+    { to: '/admin/verifications', label: 'Verifications' },
+  ]
+  const primaryLinks = user?.role === 'student'
+    ? studentPrimaryLinks
+    : user?.role === 'admin'
+      ? adminPrimaryLinks
+      : [{ to: '/', label: 'Home', end: true }, { to: '/discover', label: 'Discover' }]
+  const moreLinks = user?.role === 'student'
+    ? studentMoreLinks
+    : user?.role === 'admin'
+      ? adminMoreLinks
+      : []
+  const moreIsActive = moreLinks.some(({ to }) => pathname === to || pathname.startsWith(`${to}/`))
+  const notificationsPath = user?.role === 'admin' ? '/admin/control/notifications' : '/dashboard/notifications'
+  const closeNavigation = () => {
+    setMobileMenuOpen(false)
+    setMoreOpen(false)
+  }
+  const renderNavLink = ({ to, label, end }) => (
+    <NavLink key={to} to={to} end={end} onClick={closeNavigation}>{label}</NavLink>
+  )
   return (
     <>
-      <header className={`topbar${isDiscoveryPage ? ' topbar--light' : ''}${isPublicPortfolioPage || isHomePage ? ' topbar--portfolio' : ''}`}>
-        {isPublicPortfolioPage ? <a className="portfolio-code-brand" href="#portfolio-top" aria-label="Portfolio home">&lt;/&gt;</a> : isHomePage ? <a className="portfolio-code-brand" href="#home-top" aria-label="Home">&lt;/&gt;</a> : <Link className="portfolio-code-brand" to="/" aria-label="Portfolio home">&lt;/&gt;</Link>}
-        <button className={`mobile-nav-toggle${mobileMenuOpen ? ' is-open' : ''}`} type="button" aria-label={mobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'} aria-expanded={mobileMenuOpen} aria-controls="primary-navigation" onClick={() => setMobileMenuOpen((open) => !open)}><span /><span /><span /></button>
-        <nav className={`main-nav${mobileMenuOpen ? ' main-nav--open' : ''}`} id="primary-navigation" aria-label="Main navigation">
-          {isHomePage ? <>
-            <a href="#home-top" onClick={() => setMobileMenuOpen(false)}>Home</a>
-            <a href="#home-about" onClick={() => setMobileMenuOpen(false)}>About</a>
-            <a href="#home-skills" onClick={() => setMobileMenuOpen(false)}>Skills</a>
-            <a href="#home-projects" onClick={() => setMobileMenuOpen(false)}>Projects</a>
-            <a href="#home-contact" onClick={() => setMobileMenuOpen(false)}>Contact</a>
-          </> : isPublicPortfolioPage ? <>
-            <a href="#portfolio-top" onClick={() => setMobileMenuOpen(false)}>Home</a>
-            <a href="#section-about" onClick={() => setMobileMenuOpen(false)}>About</a>
-            <a href="#section-skills" onClick={() => setMobileMenuOpen(false)}>Skills</a>
-            <a href="#section-projects" onClick={() => setMobileMenuOpen(false)}>Projects</a>
-            <a href="#section-contact" onClick={() => setMobileMenuOpen(false)}>Contact</a>
-          </> : <>
-            <NavLink to="/discover" onClick={() => setMobileMenuOpen(false)}>Discover</NavLink>
-            {user?.role === 'student' ? <NavLink to="/dashboard/admin" onClick={() => setMobileMenuOpen(false)}>Dashboard</NavLink> : null}
-            {user?.role === 'student' ? <NavLink to="/dashboard/studio" onClick={() => setMobileMenuOpen(false)}>Portfolio studio</NavLink> : null}
-            {user?.role === 'student' ? <NavLink to="/dashboard/crm" onClick={() => setMobileMenuOpen(false)}>Contact CRM</NavLink> : null}
-            {user ? <NavLink to="/dashboard/notifications" onClick={() => setMobileMenuOpen(false)}>Updates</NavLink> : null}
-            {['admin', 'owner'].includes(user?.role) ? <NavLink to="/admin" onClick={() => setMobileMenuOpen(false)}>{user.role === 'owner' ? 'Control room' : 'Admin'}</NavLink> : null}
-          </>}
-        </nav>
-        <div className="account-nav">
-          {user ? <>{isHomePage ? <Link className="button button-outline small" to={['owner', 'admin'].includes(user.role) ? '/admin' : '/dashboard'}>Dashboard</Link> : null}<span className="account-name">{user.name}</span><button className="button button-outline small" onClick={signOut}>Log out</button></> : <><Link to="/login">Log in</Link><Link className="button small" to="/register">Get started</Link></>}
+      {!isPublicLandingPage ? <header ref={headerRef} className={`topbar${isDiscoveryPage ? ' topbar--light' : ''}${isPublicPortfolioPage || isHomePage || isAuthPage ? ' topbar--portfolio' : ''}${isAuthPage ? ' topbar--auth' : ''}${mobileMenuOpen ? ' topbar--menu-open' : ''}`}>
+        <div className="topbar__identity">
+        {isPublicPortfolioPage
+          ? <a className="application-brand" href="#portfolio-top" aria-label="Students Portfolio home"><AppLogo /></a>
+          : isHomePage
+            ? <a className="application-brand" href="#home-top" aria-label="Students Portfolio home"><AppLogo /></a>
+            : <Link className="application-brand" to="/" aria-label="Students Portfolio home"><AppLogo /></Link>}
         </div>
-      </header>
-      <div className="route-stage" key={pathname}>{children}</div>
-      {!isPublicPortfolioPage && !isHomePage ? <footer className="footer">
+        {!isAuthPage ? <>
+          <button ref={mobileToggleRef} className={`mobile-nav-toggle${mobileMenuOpen ? ' is-open' : ''}`} type="button" aria-label={mobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'} aria-expanded={mobileMenuOpen} aria-controls="primary-navigation" onClick={() => setMobileMenuOpen((open) => !open)}><span /><span /><span /></button>
+          <nav className={`main-nav${mobileMenuOpen ? ' main-nav--open' : ''}`} id="primary-navigation" aria-label="Main navigation">
+            {isPublicPortfolioPage ? <>
+              <a href="#portfolio-top" onClick={closeNavigation}>Home</a>
+              <a href="#section-about" onClick={closeNavigation}>About</a>
+              <a href="#section-skills" onClick={closeNavigation}>Skills</a>
+              <a href="#section-projects" onClick={closeNavigation}>Projects</a>
+              <a href="#section-contact" onClick={closeNavigation}>Contact</a>
+            </> : <>
+              {primaryLinks.map(renderNavLink)}
+              {moreLinks.length ? <div className={`nav-more${moreIsActive ? ' is-active' : ''}`}>
+                <button
+                  className="nav-more__trigger"
+                  type="button"
+                  ref={moreToggleRef}
+                  aria-expanded={moreOpen}
+                  aria-controls="more-navigation"
+                  onClick={() => setMoreOpen((open) => !open)}
+                >
+                  More <svg aria-hidden="true" viewBox="0 0 16 16"><path d="m4 6 4 4 4-4" /></svg>
+                </button>
+                <div className="nav-more__menu" id="more-navigation" aria-label="More navigation" hidden={!moreOpen}>
+                  {moreLinks.map(renderNavLink)}
+                </div>
+              </div> : null}
+            </>}
+          </nav>
+          <div className="account-nav">
+          {user ? <>
+            <span className="nav-profile-avatar" aria-label={`${user.name} profile`}>{user.name?.trim()?.split(/\s+/).map((part) => part[0]).slice(0, 2).join('').toUpperCase() || 'SP'}</span>
+            <span className="account-name">{user.name}</span>
+            <NavLink className="notification-link" to={notificationsPath} aria-label="Updates" title="Updates" onClick={closeNavigation}>
+              <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4" /></svg>
+              {user.role === 'admin' && adminUnreadCount > 0 ? <span className="notification-nav-count">{adminUnreadCount > 99 ? '99+' : adminUnreadCount}</span> : null}
+            </NavLink>
+            <button className="nav-logout" type="button" onClick={signOut}>Log out</button>
+          </> : <><Link to="/login">Log in</Link><Link className="button small" to="/register">Get started</Link></>}
+          </div>
+        </> : null}
+      </header> : null}
+      <div ref={routeStageRef} className="route-stage" key={pathname}>{children}</div>
+      {!isPublicPortfolioPage && !isHomePage && !isAuthPage ? <footer className="footer">
         <div className="footer-content">
           <p>Make your learning, work, and next opportunity easier to see.</p>
           <nav aria-label="Footer navigation"><Link to="/discover">Discover students</Link>{user?.role === 'student' ? <Link to="/dashboard/admin">My dashboard</Link> : null}{!user ? <Link to="/register">Create a portfolio</Link> : null}</nav>
         </div>
-        <div className="footer-bottom"><span>Built for your next opportunity</span></div>
+        <div className="footer-bottom"><span>Students Portfolio</span><span>Built for your next opportunity</span></div>
       </footer> : null}
     </>
   )
